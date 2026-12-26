@@ -11,7 +11,11 @@ All notable changes to the Fruit Fly Connectome mod are recorded here. The forma
   escape is a real flight away from the threat (`FlightBout`).
 - Flies no longer freeze near players, other flies or food: `FEED`/`GROOM` require receptor contact, `BRAKE`/`HALT`/`SONG`
   come in bouts of at most 2 s (`BACKWARD` 4 s), and a player's CO2 is only smelled within 3 blocks.
-- Flies without a brain (beyond `maxBrains`) escape by reflex.
+- Flies without a brain (beyond `maxBrains`) escape by reflex, and so does a fly whose brain has not reacted within 0.25 s
+  because the machine is busy.
+- A fly passing close by no longer hides an approaching player.
+- A fleeing fly corrects its course when it drifts back toward its pursuer, and airborne flies react to slower approaches.
+- A fly cornered against a wall breaks out sideways.
 
 ### Added
 - Occasional spontaneous flights in the reflex layer.

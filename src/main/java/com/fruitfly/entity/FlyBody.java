@@ -14,10 +14,13 @@ import java.util.Random;
  * The fly's "spinal cord and biomechanics": turns a decoded {@link MotorDecoder.MotorCommand} into motion.
  *
  * <p>Everything here is hand-built (see docs/research/embodied-precedents.md §11): absolute speed gains, flight
- * physics, hysteresis, and an optional reflex layer (odor taxis, exploration, collision avoidance) that only acts
- * when the brain issues no locomotor command. The HUD shows when the reflex layer is driving.</p>
+ * physics, hysteresis, and an optional reflex layer: odor taxis, exploration and collision avoidance, which only act
+ * when the brain issues no locomotor command, and a looming reflex that backs up the giant fibre. The HUD shows when the reflex layer is driving.</p>
  */
 public final class FlyBody {
+    /** Ticks a looming threat may last before the reflex layer jumps for a brain that has not (0.25 s, ~1.5 blocks of sprint). */
+    private static final int BRAIN_HEAD_START_TICKS = 5;
+
     public static final class State {
         public boolean flying;
         public double hoverY;
@@ -28,7 +31,10 @@ public final class FlyBody {
         public double exploreTimer, boutForward, boutYaw;
         public float proboscis;
         public final FlightBout bout = new FlightBout();
-        public int startleCooldown;
+        /** The current escape was started by the reflex layer, not by the giant fibre. */
+        public boolean reflexEscape;
+        /** How long a threat has been looming, in ticks (capped just above the head start). */
+        public int loomTicks;
         public double smoothedForward, smoothedYaw;
         final Random random = new Random();
     }
@@ -77,7 +83,7 @@ public final class FlyBody {
                 if (st.exploreTimer <= 0) {
                     double choice = st.random.nextDouble();
                     boolean walk = choice < 0.5;
-                    spontaneousTakeoff = choice > 0.8 && cfg.flightEnabled;
+                    spontaneousTakeoff = choice > 0.65 && cfg.flightEnabled;
                     st.boutForward = walk ? 0.2 + 0.3 * st.random.nextDouble() : 0;
                     st.boutYaw = walk ? (st.random.nextDouble() - 0.5) * 0.9 : (st.random.nextDouble() < 0.3 ? (st.random.nextDouble() - 0.5) : 0);
                     st.exploreTimer = 0.8 + 2.5 * st.random.nextDouble();
@@ -93,20 +99,23 @@ public final class FlyBody {
         }
 
         // ---------------- mode arbitration on top of channels ----------------
-        boolean jumpNow = false;
-        SensoryFrame.VisualObject threat = frame == null ? null : biggestThreat(frame);
-        if (st.startleCooldown > 0) st.startleCooldown--;
-        boolean looming = threat != null && !threat.flyLike && threat.angularSizeDeg >= 10
-                && threat.expansionDegPerS >= SensoryEncoders.LOOM_MIN_EXPANSION_DEG_PER_S;
-        if (!brainPresent && cfg.reflexLayer && st.startleCooldown == 0 && looming) {
-            // flies beyond maxBrains have no giant fibre: a plain looming reflex stands in for it
-            jumpNow = true;
-            st.startleCooldown = 30;
-            st.reflexDriving = true;
-        }
+        // a pursuer closes in slowly on a fly that already flies away from it, so an airborne fly reacts to half the expansion
+        double minExpansion = SensoryEncoders.LOOM_MIN_EXPANSION_DEG_PER_S * (st.flying ? 0.5 : 1);
+        SensoryFrame.VisualObject loom = frame == null ? null : frame.strongestLoom(minExpansion);
+        float bodyYaw = fly.getYRot();
+        float threatYaw = loom == null ? bodyYaw : bodyYaw + loom.azimuthDeg;
+        boolean threatened = loom != null && loom.isThreat(minExpansion);
+        st.loomTicks = threatened ? Math.min(st.loomTicks + 1, BRAIN_HEAD_START_TICKS + 1) : Math.max(0, st.loomTicks - 1);
+        // looming reflex: turns a fly that is already airborne away from its pursuer, and makes a grounded one jump if it
+        // has no brain (beyond maxBrains) or if its giant fibre (ESCAPE below) is late: brains lag on a busy machine
+        boolean dodge = cfg.reflexLayer && threatened && !st.bout.fleeingFrom(threatYaw);
+        boolean jumpNow = dodge && !st.flying && (cfg.flightEnabled || fly.onGround())
+                && (!brainPresent || st.loomTicks > BRAIN_HEAD_START_TICKS);
+        if (jumpNow) st.reflexDriving = true;
         switch (mode) {
             case ESCAPE -> {
-                if (st.escapeTicks == 0) jumpNow = true;
+                // a late spike must not restart an escape in progress: the threat may be behind the fly by now
+                if (st.escapeTicks == 0 && !st.bout.escaping()) jumpNow = true;
                 st.escapeTicks++;
                 fwd = 0;
                 yaw = 0;
@@ -126,17 +135,17 @@ public final class FlyBody {
 
         // ---------------- flight state ----------------
         // the brain decides to take off; the bout supplies the heading and duration it does not encode (see FlightBout)
-        float bodyYaw = fly.getYRot();
-        float threatYaw = threat == null ? bodyYaw : bodyYaw + threat.azimuthDeg;
         boolean wantFly = cfg.flightEnabled && (mode == MotorDecoder.Mode.FLYING || jumpNow || spontaneousTakeoff);
         boolean launch = false;
         if (jumpNow && cfg.flightEnabled) {
+            st.reflexEscape = mode != MotorDecoder.Mode.ESCAPE;
             st.bout.startEscape(threatYaw, st.random);
             st.hoverY = fly.getY() + 1.8 + 1.2 * st.random.nextDouble();
-        } else if (looming && !st.bout.escaping() && cfg.flightEnabled && (st.flying || wantFly)) {
+        } else if (dodge && cfg.flightEnabled && (st.flying || wantFly)) {
             // still being chased while airborne: dodge again instead of sinking or cruising into the pursuer. The giant
             // fibre cannot ask for this, its jump refractory runs in brain time and a loaded machine stretches it to 3-5 s
             launch = !st.flying;
+            st.reflexEscape = true;
             st.bout.startEscape(threatYaw, st.random);
             st.hoverY = Math.max(st.hoverY, fly.getY() + 1);
         } else if (wantFly && !st.flying) {
@@ -148,7 +157,7 @@ public final class FlyBody {
         if (!cfg.flightEnabled || (mode == MotorDecoder.Mode.LANDING && !st.bout.escaping())) st.bout.stop();
         if (!jumpNow && !launch) st.bout.step(fly.horizontalCollision, st.random);
         boolean bout = st.bout.active();
-        if (bout && !st.bout.escaping()) st.reflexDriving = true;
+        if (bout && (st.reflexEscape || !st.bout.escaping())) st.reflexDriving = true;
         if ((mode == MotorDecoder.Mode.LANDING && !bout) || (st.flying && !cfg.flightEnabled)) {
             if (fly.onGround() || fly.isInWater()) {
                 st.flying = false;
@@ -211,15 +220,5 @@ public final class FlyBody {
         // ---------------- animation state ----------------
         float targetProb = mode == MotorDecoder.Mode.FEED ? (float) Mth.clamp(cmd.feed * 1.5, 0.7, 1) : 0;
         st.proboscis += (targetProb - st.proboscis) * 0.3f;
-    }
-
-    /** The object that looms most, or null when nothing is approaching. */
-    private static SensoryFrame.VisualObject biggestThreat(SensoryFrame frame) {
-        SensoryFrame.VisualObject best = null;
-        for (SensoryFrame.VisualObject o : frame.objects) {
-            if (o.expansionDegPerS <= 0) continue;
-            if (best == null || o.expansionDegPerS * o.angularSizeDeg > best.expansionDegPerS * best.angularSizeDeg) best = o;
-        }
-        return best;
     }
 }

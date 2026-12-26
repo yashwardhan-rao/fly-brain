@@ -42,7 +42,7 @@ walk-through structure of stained glass coloured by region, and the linked fly's
 |---|---|---|---|
 | Feeds (proboscis extension) | Touching cake, honey, berries, fruit, sugar; a player offering food by right-click | sugar GRNs (`LB3b`, `LB3c`, `PhG1a-c`, `LgLG3`) to G2N-1 and Fudog to the MN9 proboscis motor neuron | emergent |
 | Rejects bitter food | Spider eye, poisonous potato, pufferfish, rotten flesh | bitter GRNs (`LB1a-d`) to Scapula, MN9 silenced even with sugar present | emergent |
-| Escape jump and takeoff | Something approaching fast (a player sprinting at it, a falling block, another mob) | LC4 and LPLC2 looming detectors to the giant fibre DNp01 to the TTMn jump muscle motor neuron | decision emergent; looming drive and the 1.5-3 s flight away hand-built |
+| Escape jump and takeoff | Something approaching fast (a player sprinting at it, a falling block, another mob) | LC4 and LPLC2 looming detectors to the giant fibre DNp01 to the TTMn jump muscle motor neuron | decision emergent, with a reflex backup if the brain lags more than 0.25 s; looming drive and the 1.5-2.7 s flight away hand-built |
 | Grooms | Rain, dust, collisions | Johnston's organ and head bristles to aDN1/aDN2 and the head grooming descending neurons | emergent |
 | Walks, turns, halts | Whatever the brain does with its inputs | DNp09 and the BDN walking neurons, DNa02 right minus left, MDN (backward), bluebell and brake (halt) | readout emergent, gains hand-built |
 | Walks toward food | Nearby odor sources | the antennal lobe saturates in this model and gives no reliable steering signal, so a reflex layer takes over while the brain is quiet; the HUD shows `[REFLEX]` when it does | hand-built |

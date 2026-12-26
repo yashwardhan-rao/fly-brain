@@ -308,13 +308,15 @@ saturates the antennal lobe and drives MN9):
 
 `FlyBody` (all hand-built) applies absolute gains — 3 blocks/s walking, 8 blocks/s flight, 300 / 600 deg/s turning, scaled by
 `flyScale` — the ~30 ms giant-fibre jump away from the largest looming object, hover altitude control, friction and
-step-up, proboscis animation from the `feed` channel, and the optional reflex layer. The reflex layer only acts when the
-brain issues no locomotor command and no stationary mode is active; the HUD and `/fruitfly stats` show when it does.
+step-up, proboscis animation from the `feed` channel, and the optional reflex layer. Apart from the looming reflex below,
+it only acts when the brain issues no locomotor command and no stationary mode is active; the HUD and `/fruitfly stats` show when it does.
 
 Once a flight starts, `FlightBout` supplies what the brain does not encode here: an escape flies roughly away from the
 threat for 1.5-2.7 s at full speed, a spontaneous or takeoff-neuron flight cruises for 2-5 s with saccades. Flies without
 a brain (beyond `maxBrains`) escape through a plain looming reflex with the same 30 deg/s threshold, and any airborne fly
-dodges again by reflex while something is still closing in.
+dodges again by reflex (from 15 deg/s) while something is still closing in. If the giant fibre of a fly with a
+brain has not fired within 0.25 s of looming, the same reflex jumps for it: brains run slower than real time on a busy
+machine and would react too late. These reflexes belong to the reflex layer (`reflexLayer`) and ignore other flies.
 
 ### Emergent vs hand-built
 
@@ -326,11 +328,11 @@ The design contract (from `docs/research/embodied-precedents.md` section 11), as
 | Left-right steering asymmetry (DNa02), forward vs backward antagonism (DNp09/BDN2 vs MDN), halting (bluebell / web / Brake) | Odor field (item and block tables, exponential fall-off), ORN dose-response and adaptation, bilateral gain from bearing |
 | Sequencing among DN clusters (within-cluster excitation, between-cluster inhibition), relative population-coding gains | Absolute gains DN rate -> blocks/s and deg/s; thresholds, hysteresis, dwell times, escape lockout; the priority ladder itself |
 | Sensory-specific pathways (bitter suppresses feeding at the premotor level) | Internal state: hunger, flight-state gating, the pC1 courtship time constant; there is no neuromodulation or spontaneous activity in the model |
-| The single-spike giant-fibre decision | Jump and flight physics, hover altitude, landing on contact |
+| The single-spike giant-fibre decision (when the brain keeps up; after 0.25 s the looming reflex decides) | Jump and flight physics, hover altitude, landing on contact |
 | Grooming sub-type from the strongest DN group | Leg / wing / proboscis animation, sounds |
 | | **Feature-level visual drive** (LC4/LPLC2/LC11/LC18/LC10a/HS/VS from tracked objects) because the medulla is silent |
 | | **Kenyon-cell input gain 0.25**, synapse threshold >= 5, global gain 0.65 |
-| | **The reflex layer**: odor taxis, exploration bouts, collision avoidance when the brain is quiet |
+| | **The reflex layer**: odor taxis, exploration bouts, collision avoidance when the brain is quiet; the looming reflex for flies without a brain, late brains and airborne dodges |
 
 ## Validation
 

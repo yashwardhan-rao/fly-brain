@@ -71,6 +71,22 @@ public final class SensoryFrame {
         odor.merge(glomerulus, drive, Float::sum);
     }
 
+    /**
+     * The approaching object to flee from, or null when nothing approaches. A real threat always wins over anything else,
+     * so that a fly passing close by cannot hide the player behind it.
+     *
+     * @param minExpansion slowest expansion (deg/s) that makes an object a threat, see {@link VisualObject#isThreat}
+     */
+    public VisualObject strongestLoom(double minExpansion) {
+        VisualObject best = null;
+        for (VisualObject o : objects) {
+            if (o.expansionDegPerS <= 0) continue;
+            boolean threat = o.isThreat(minExpansion);
+            if (best == null || (threat == best.isThreat(minExpansion) ? o.loomStrength() > best.loomStrength() : threat)) best = o;
+        }
+        return best;
+    }
+
     public void addTaste(String grnType, float drive) {
         taste.merge(grnType, drive, Float::max);
     }
@@ -99,5 +115,12 @@ public final class SensoryFrame {
             this.angularSpeedDegPerS = speed;
             this.flyLike = flyLike;
         }
+
+        /** Anything but another fly that is big enough and closing in fast enough to count as a loom. */
+        public boolean isThreat(double minExpansion) {
+            return !flyLike && angularSizeDeg >= 10 && expansionDegPerS >= minExpansion;
+        }
+
+        float loomStrength() { return expansionDegPerS * angularSizeDeg; }
     }
 }

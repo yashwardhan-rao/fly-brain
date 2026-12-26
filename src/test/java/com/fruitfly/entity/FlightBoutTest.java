@@ -28,6 +28,37 @@ class FlightBoutTest {
     }
 
     @Test
+    void everyEscapeStartsAwayFromTheThreat() {
+        FlightBout b = new FlightBout();
+        assertFalse(b.fleeingFrom(0));
+        for (int seed = 0; seed < 200; seed++) {
+            b.startEscape(350, new Random(seed));
+            assertTrue(b.fleeingFrom(350));
+            assertTrue(b.fleeingFrom(-10));
+            assertFalse(b.fleeingFrom(170), "flying into a threat ahead");
+        }
+        b.startCruise(180, new Random(1));
+        assertFalse(b.fleeingFrom(0), "cruising is not escaping");
+    }
+
+    @Test
+    void aCorneredFlyBreaksOutSidewaysAndIsNotTurnedBackIntoTheWall() {
+        for (int seed = 0; seed < 200; seed++) {
+            Random r = new Random(seed);
+            FlightBout b = new FlightBout();
+            b.startEscape(0, r);
+            double leaning = Math.sin(Math.toRadians(b.headingDeg()));
+            b.step(true, r);
+            double sideways = Math.sin(Math.toRadians(b.headingDeg()));
+            assertTrue(Math.abs(sideways) > 0.9 && sideways * leaning >= 0, "heading " + b.headingDeg());
+            for (int i = 0; i < 14; i++) {
+                assertTrue(b.fleeingFrom(0), "turn cut short after " + i);
+                b.step(false, r);
+            }
+        }
+    }
+
+    @Test
     void turnTakesTheShortWayAndIsRateLimited() {
         FlightBout b = new FlightBout();
         b.startCruise(170, new Random(1));
