@@ -168,6 +168,14 @@ class SensoryEncodersTest {
         assertEquals(0, net.spikesThisTick(p.lc4R));
         net.endTick(500);
 
+        // neither does one approaching slowly (a sprinting player still 9 blocks away expands at ~7 deg/s)
+        f.objects.clear();
+        f.objects.add(new SensoryFrame.VisualObject(60, 0, 30, 20, 0, false));
+        enc.apply(f, net, 50);
+        net.runMs(500);
+        assertEquals(0, net.spikesThisTick(p.lc4R) + net.spikesThisTick(p.lplc2R));
+        net.endTick(500);
+
         // a static (non-expanding) object does not drive the loom detectors
         f.objects.clear();
         f.objects.add(new SensoryFrame.VisualObject(60, 0, 30, 0, 0, false));

@@ -35,7 +35,7 @@ public final class WorldSenses {
     public static final class State {
         int rayPhase;
         float prevYaw = Float.NaN;
-        final Map<Integer, float[]> prevObjects = new HashMap<>(); // entityId -> {size, azimuth, elevation, lastTick}
+        final Map<Integer, float[]> prevObjects = new HashMap<>(); // entityId -> {size, azimuth, elevation, lastTick, expansion}
         final Map<String, Float> blockOdor = new HashMap<>();
         double blockOdorBearingX, blockOdorBearingZ, blockOdorTotal;
         int blockScanTick = -1000;
@@ -182,8 +182,9 @@ public final class WorldSenses {
                     frame.addOdor("VA1d", (float) (0.8 * conc));
                 }
                 if (other.getMode() == MotorDecoder.Mode.SONG && d < 3) frame.song = Math.max(frame.song, (float) (1 - d / 3));
-            } else if (e instanceof net.minecraft.world.entity.player.Player) {
-                double conc = 0.4 * Math.exp(-d / 4.0);
+            } else if (e instanceof net.minecraft.world.entity.player.Player && d < 3) {
+                // breath is only noticeable close up; a longer range ignites the antennal lobe wherever a player stands
+                double conc = 0.4 * Math.exp(-d);
                 frame.addOdor("V", (float) conc);
                 frame.addOdor("VM1", (float) (0.5 * conc));
             }
@@ -197,7 +198,7 @@ public final class WorldSenses {
 
         // --- gustation: contact ---
         MotorDecoder.MotorCommand cmd = fly.latestCommand();
-        boolean proboscisOut = cmd != null && cmd.feed > 0.2;
+        boolean proboscisOut = cmd != null && cmd.mode == MotorDecoder.Mode.FEED;
         AABB mouth = fly.getBoundingBox().inflate(0.35);
         for (ItemEntity it : items) {
             if (!it.getBoundingBox().intersects(mouth)) continue;
@@ -236,14 +237,15 @@ public final class WorldSenses {
                 float expansion = 0, angSpeed = 0;
                 if (prev != null && now - prev[3] <= 2) {
                     float ticks = now - prev[3];
-                    expansion = (size - prev[0]) / (float) (ticks * dt);
+                    // averaged with the previous tick: player positions arrive in uneven packets
+                    expansion = 0.5f * prev[4] + 0.5f * (size - prev[0]) / (float) (ticks * dt);
                     float daz = ae[0] - prev[1];
                     while (daz > 180) daz -= 360;
                     while (daz < -180) daz += 360;
                     float del = ae[1] - prev[2];
                     angSpeed = (float) (Math.sqrt(daz * daz + del * del) / (ticks * dt));
                 }
-                st.prevObjects.put(e.getId(), new float[]{size, ae[0], ae[1], now});
+                st.prevObjects.put(e.getId(), new float[]{size, ae[0], ae[1], now, expansion});
                 SensoryFrame.VisualObject o = new SensoryFrame.VisualObject(ae[0], ae[1], size, expansion, angSpeed, e instanceof FlyEntity);
                 o.contrast = e instanceof FlyEntity ? 0.9f : 0.8f;
                 frame.objects.add(o);

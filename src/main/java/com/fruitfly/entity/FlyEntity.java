@@ -257,6 +257,9 @@ public class FlyEntity extends Mob {
         FruitFlyMod.LOGGER.info("Fly #{} acquired a brain ({} / {})", getId(), svc.activeBrains(), svc.maxBrains());
     }
 
+    /** Keep this fly on the reflex body, as if every brain were taken. */
+    public void disableBrain() { brainRetryTicks = Integer.MAX_VALUE; }
+
     public void releaseBrain() {
         if (brain != null) {
             brain.setPostStepHook(null); // stop the brain thread from decoding further commands

@@ -42,11 +42,11 @@ walk-through structure of stained glass coloured by region, and the linked fly's
 |---|---|---|---|
 | Feeds (proboscis extension) | Touching cake, honey, berries, fruit, sugar; a player offering food by right-click | sugar GRNs (`LB3b`, `LB3c`, `PhG1a-c`, `LgLG3`) to G2N-1 and Fudog to the MN9 proboscis motor neuron | emergent |
 | Rejects bitter food | Spider eye, poisonous potato, pufferfish, rotten flesh | bitter GRNs (`LB1a-d`) to Scapula, MN9 silenced even with sugar present | emergent |
-| Escape jump and takeoff | Something approaching fast (a player sprinting at it, a falling block, another mob) | LC4 and LPLC2 looming detectors to the giant fibre DNp01 to the TTMn jump muscle motor neuron | decision emergent, looming drive hand-built |
+| Escape jump and takeoff | Something approaching fast (a player sprinting at it, a falling block, another mob) | LC4 and LPLC2 looming detectors to the giant fibre DNp01 to the TTMn jump muscle motor neuron | decision emergent; looming drive and the 1.5-3 s flight away hand-built |
 | Grooms | Rain, dust, collisions | Johnston's organ and head bristles to aDN1/aDN2 and the head grooming descending neurons | emergent |
 | Walks, turns, halts | Whatever the brain does with its inputs | DNp09 and the BDN walking neurons, DNa02 right minus left, MDN (backward), bluebell and brake (halt) | readout emergent, gains hand-built |
 | Walks toward food | Nearby odor sources | the antennal lobe saturates in this model and gives no reliable steering signal, so a reflex layer takes over while the brain is quiet; the HUD shows `[REFLEX]` when it does | hand-built |
-| Flies and lands | Escape jump or takeoff neurons | DNg02 wing power and takeoff neurons enter flight, DNp07/DNp10 land | state machine hand-built |
+| Flies and lands | Escape jump, takeoff neurons, or now and then on its own | DNg02 wing power and takeoff neurons enter flight, DNp07/DNp10 land | state machine, headings and spontaneous flights hand-built |
 | Courtship song hooks (males) | Another fly seen, smelled or tapped | pC1/P1 to the pIP10 song neuron, one wing extended | wired, not yet demonstrated |
 
 The point of the project is to be honest about that last column. What comes out of the wiring diagram and what is

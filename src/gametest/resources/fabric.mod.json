@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "fruitfly-gametest",
+  "version": "1.0.0",
+  "name": "Fruit Fly in-game tests",
+  "environment": "*",
+  "entrypoints": { "fabric-gametest": [ "com.fruitfly.gametest.FlyBehaviourGameTest" ] },
+  "depends": { "fruitfly": "*", "fabric-gametest-api-v1": "*" }
+}

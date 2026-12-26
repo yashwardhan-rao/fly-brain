@@ -14,14 +14,39 @@ repositories {
 	mavenCentral()
 }
 
+sourceSets {
+	gametest
+}
+
 loom {
 	splitEnvironmentSourceSets()
+
+	// In-game behaviour tests on a real (headless) server: gradlew runGametest
+	runs {
+		gametest {
+			server()
+			name "Game Test"
+			source "gametest"
+			runDir "build/gametest"
+			vmArgs "-Dfabric-api.gametest", "-Xmx6g"
+		}
+	}
 
 	mods {
 		"fruitfly" {
 			sourceSet sourceSets.main
 			sourceSet sourceSets.client
 		}
+		"fruitfly-gametest" {
+			sourceSet "gametest"
+		}
+	}
+}
+
+sourceSets {
+	gametest {
+		compileClasspath += main.compileClasspath + main.output
+		runtimeClasspath += main.runtimeClasspath + main.output
 	}
 }
 

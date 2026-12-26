@@ -296,6 +296,41 @@ class MotorDecoderTest {
         assertFalse(dec.isFlying());
     }
 
+    @Test
+    void feedingNeedsTasteReceptorActivityWhenTheConnectomeHasReceptors() {
+        AnnotatedConnectome s = new AnnotatedConnectome();
+        int[] mn9 = {s.neuron("MN9", 1, "L"), s.neuron("MN9", 1, "R")};
+        int[] grn = s.neurons(10, "LB3b", 1, "L", "gustatory", "");
+        Connectome c = s.build();
+        PopulationIndex pi = new PopulationIndex(c);
+        assertEquals(10, pi.resolve("class:gustatory").length);
+        LifNetwork net = network(c);
+        MotorDecoder dec = new MotorDecoder(pi);
+        net.setStimulusRate(mn9, 60);
+        MotorDecoder.MotorCommand cmd = ticks(net, dec, 20);
+        assertTrue(cmd.feed > new MotorDecoder.Params().feedOn, "the channel itself is still reported");
+        assertEquals(MotorDecoder.Mode.IDLE, cmd.mode, "MN9 leak without taste must not pin the fly");
+        net.setStimulusRate(grn, 120);
+        assertEquals(MotorDecoder.Mode.FEED, ticks(net, dec, 5).mode);
+    }
+
+    @Test
+    void sustainedBrakeIsBrokenIntoBouts() {
+        AnnotatedConnectome s = new AnnotatedConnectome();
+        int[] brake = s.neurons(4, "AN19A018", 1, "L", "", "");
+        Connectome c = s.build();
+        LifNetwork net = network(c);
+        MotorDecoder dec = new MotorDecoder(new PopulationIndex(c));
+        net.setStimulusRate(brake, 100);
+        int braked = 0, longest = 0, run = 0, free = 0;
+        for (int t = 0; t < 400; t++) { // 20 s
+            if (tick(net, dec).mode == MotorDecoder.Mode.BRAKE) { braked++; longest = Math.max(longest, ++run); } else { free++; run = 0; }
+        }
+        assertTrue(braked > 60, "the brake still works: " + braked);
+        assertTrue(longest <= 41, "one bout is at most 2 s, was " + longest * 50 + " ms");
+        assertTrue(free > 200, "free to move most of the time: " + free);
+    }
+
     /** Force {@code k} of the DNp09 cells to spike this tick, then run the tick. */
     private static MotorDecoder.MotorCommand drive(LifNetwork net, MotorDecoder dec, int[] dn, int k) {
         for (int i = 0; i < k; i++) net.forceSpike(dn[i]);

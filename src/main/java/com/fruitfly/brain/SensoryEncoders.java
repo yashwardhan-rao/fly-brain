@@ -22,7 +22,15 @@ import java.util.stream.Collectors;
  * <p>Must be called on the brain thread (it mutates the network).</p>
  */
 public final class SensoryEncoders {
+    /**
+     * Expansion (deg/s) below which an approaching object is not a loom. Without it every closing object drives LC4/LPLC2
+     * and a single stray giant-fibre spike makes the fly jump at a player 9 blocks away. By geometry a sprinting player
+     * crosses it at ~4 blocks, a walking one at ~3.5 and a sneaking one at ~2.
+     */
+    public static final double LOOM_MIN_EXPANSION_DEG_PER_S = 30;
+
     public static final class Params {
+        public double loomMinExpansionDegPerS = LOOM_MIN_EXPANSION_DEG_PER_S;
         public double hillN = 1.5, hillK = 0.2;
         public double ornRMax = 250, ornSpont = 0, ornAdaptTauMs = 2000, ornAdaptFraction = 0.6, ornLateralGain = 0.3;
         public double grnRMax = 120, grnSpont = 0;
@@ -304,7 +312,7 @@ public final class SensoryEncoders {
         for (SensoryFrame.VisualObject o : f.objects) {
             int side = o.azimuthDeg >= 0 ? RetinaGeometry.RIGHT : RetinaGeometry.LEFT;
             double contrast = Math.max(0, Math.min(1, o.contrast));
-            if (o.expansionDegPerS > 0) {
+            if (o.expansionDegPerS >= p.loomMinExpansionDegPerS) {
                 loomV[side] = Math.max(loomV[side], contrast * o.expansionDegPerS / (o.expansionDegPerS + p.loomExpansionHalfDegPerS));
                 double z = (o.angularSizeDeg - p.loomSizeMeanDeg) / p.loomSizeSigmaDeg;
                 loomS[side] = Math.max(loomS[side], contrast * Math.exp(-0.5 * z * z));

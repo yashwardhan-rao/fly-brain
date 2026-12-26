@@ -80,6 +80,18 @@ public final class MotorDecoder {
         public double flightMinMs = 400;
         /** Minimum interval between two giant-fibre escape jumps (real flies do not re-jump every 50 ms). */
         public double jumpRefractoryMs = 1500;
+        /**
+         * FEED needs taste-receptor spikes and GROOM needs head-bristle / JO grooming spikes within this window. Any odor
+         * saturates the antennal lobe of this model and leaks into MN9 and the grooming DNs, which would otherwise pin a
+         * fly in place for as long as it smells anything.
+         */
+        public double contactWindowMs = 300;
+        /**
+         * BRAKE, HALT and SONG come in bouts: after stopBoutMs in any of them they are ignored for stopPauseMs. The
+         * uniform LIF network has no adaptation and can hold these neurons active for minutes after a brief input.
+         * BACKWARD counts at half rate (4 s at most) and a strong MDN drive (> backwardOverride) still gets through.
+         */
+        public double stopBoutMs = 2000, stopPauseMs = 8000, backwardOverride = 0.9;
     }
 
     private final MotorMap map;
@@ -87,9 +99,12 @@ public final class MotorDecoder {
     private final int[][][] termIdx;     // [channel][term] -> neuron indices
     private final double[] value;        // smoothed channel values
     private final int nCh;
+    private final int[] tasteReceptors, groomReceptors;
+    private double lastTasteMs = Double.NEGATIVE_INFINITY, lastGroomTouchMs = Double.NEGATIVE_INFINITY;
     private volatile MotorCommand latest = MotorCommand.idle();
     private Mode mode = Mode.IDLE;
     private double modeSinceMs, timeMs, escapeUntilMs, flyingSinceMs = -1, jumpUntilMs;
+    private double stoppedMs, stopIgnoredUntilMs;
     private volatile boolean flying;
 
     public MotorDecoder(PopulationIndex pi, MotorMap map, Params params) {
@@ -98,6 +113,8 @@ public final class MotorDecoder {
         this.nCh = map.channels.size();
         this.termIdx = new int[nCh][][];
         this.value = new double[nCh];
+        this.tasteReceptors = pi.resolve("class:gustatory");
+        this.groomReceptors = pi.resolve("subclass:grooming,prefix:JO-F,prefix:BM_");
         for (int c = 0; c < nCh; c++) {
             MotorMap.Channel ch = map.channels.get(c);
             termIdx[c] = new int[ch.terms.size()][];
@@ -157,7 +174,19 @@ public final class MotorDecoder {
             if (timeMs < jumpUntilMs) jump = false;
             else jumpUntilMs = timeMs + params.jumpRefractoryMs;
         }
+        // connectomes without the receptors (tests, cut-down files) are not gated
+        if (tasteReceptors.length == 0 || net.spikesThisTick(tasteReceptors) > 0) lastTasteMs = timeMs;
+        if (groomReceptors.length == 0 || net.spikesThisTick(groomReceptors) > 0) lastGroomTouchMs = timeMs;
         Mode m = arbitrate(out, jump);
+        if (m == Mode.BRAKE || m == Mode.HALT || m == Mode.SONG || m == Mode.BACKWARD) {
+            stoppedMs += m == Mode.BACKWARD ? 0.5 * tickMs : tickMs;
+            if (stoppedMs >= params.stopBoutMs) {
+                stopIgnoredUntilMs = timeMs + params.stopPauseMs;
+                stoppedMs = 0;
+            }
+        } else {
+            stoppedMs = Math.max(0, stoppedMs - tickMs);
+        }
         latest = new MotorCommand(out, m, jump);
         return latest;
     }
@@ -170,6 +199,12 @@ public final class MotorDecoder {
         double groom = Math.max(Math.max(v.getOrDefault(MotorMap.GROOM_ANTENNA, 0.0), v.getOrDefault(MotorMap.GROOM_HEAD, 0.0)),
                 Math.max(v.getOrDefault(MotorMap.GROOM_LEG, 0.0), v.getOrDefault(MotorMap.GROOM_ABDOMEN, 0.0)));
         double feed = v.getOrDefault(MotorMap.FEED, 0.0), song = v.getOrDefault(MotorMap.SONG, 0.0);
+        if (timeMs - lastTasteMs > params.contactWindowMs) feed = 0;
+        if (timeMs - lastGroomTouchMs > params.contactWindowMs) groom = 0;
+        if (timeMs < stopIgnoredUntilMs) {
+            brake = halt = song = 0;
+            if (bwd < params.backwardOverride) bwd = 0;
+        }
         double off = params.offRatio;
 
         // 0. escape: a giant-fibre spike overrides everything

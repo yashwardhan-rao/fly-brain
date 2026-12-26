@@ -296,10 +296,25 @@ Priority ladder (highest first): **escape** (a GF spike; 200 ms lockout) > **lan
 (wing power or takeoff above threshold, minimum 400 ms) > **brake** > **halt** > **backward** (gates forward: MDN inhibits
 forward walking, so the two are never summed) > **forward** (+ yaw on top) > **feed** > **groom** > **song** > idle.
 
+Three hand-built guards compensate for activity that leaks or sustains itself in the uniform LIF network (any odor
+saturates the antennal lobe and drives MN9):
+
+- `FEED` needs taste-receptor spikes, and `GROOM` needs head-bristle or JO grooming spikes, within the last 300 ms. The
+  raw channels are still shown on the HUD, so `/fruitfly stim MN9` moves the `feed` channel but no longer the proboscis.
+- `BRAKE`, `HALT` and `SONG` last at most 2 s and `BACKWARD` 4 s, then they are ignored for 8 s (a strong MDN drive
+  still gets through).
+- LC4/LPLC2 ignore objects expanding slower than 30 deg/s: a sprinting player triggers the escape at ~3-4 blocks, a
+  sneaking one at ~2.
+
 `FlyBody` (all hand-built) applies absolute gains — 3 blocks/s walking, 8 blocks/s flight, 300 / 600 deg/s turning, scaled by
 `flyScale` — the ~30 ms giant-fibre jump away from the largest looming object, hover altitude control, friction and
 step-up, proboscis animation from the `feed` channel, and the optional reflex layer. The reflex layer only acts when the
 brain issues no locomotor command and no stationary mode is active; the HUD and `/fruitfly stats` show when it does.
+
+Once a flight starts, `FlightBout` supplies what the brain does not encode here: an escape flies roughly away from the
+threat for 1.5-2.7 s at full speed, a spontaneous or takeoff-neuron flight cruises for 2-5 s with saccades. Flies without
+a brain (beyond `maxBrains`) escape through a plain looming reflex with the same 30 deg/s threshold, and any airborne fly
+dodges again by reflex while something is still closing in.
 
 ### Emergent vs hand-built
 

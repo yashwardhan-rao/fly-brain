@@ -2,6 +2,7 @@ package com.fruitfly.entity;
 
 import com.fruitfly.FruitFlyConfig;
 import com.fruitfly.brain.MotorDecoder;
+import com.fruitfly.brain.SensoryEncoders;
 import com.fruitfly.brain.SensoryFrame;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.MoverType;
@@ -26,6 +27,8 @@ public final class FlyBody {
         public double collisionTurnSign = 1;
         public double exploreTimer, boutForward, boutYaw;
         public float proboscis;
+        public final FlightBout bout = new FlightBout();
+        public int startleCooldown;
         public double smoothedForward, smoothedYaw;
         final Random random = new Random();
     }
@@ -42,7 +45,9 @@ public final class FlyBody {
         st.reflexDriving = false;
 
         // ---------------- reflex layer (hand-built fallback) ----------------
-        boolean locomotorSilence = fwd < 0.05 && Math.abs(yaw) < 0.05 && bwd < 0.05;
+        boolean spontaneousTakeoff = false;
+        // IDLE means the decoder found every channel below threshold; what is left in them is diffuse noise
+        boolean locomotorSilence = mode == MotorDecoder.Mode.IDLE || (fwd < 0.05 && Math.abs(yaw) < 0.05 && bwd < 0.05);
         boolean stationaryMode = mode == MotorDecoder.Mode.FEED || mode == MotorDecoder.Mode.GROOM || mode == MotorDecoder.Mode.SONG
                 || mode == MotorDecoder.Mode.HALT || mode == MotorDecoder.Mode.BRAKE || mode == MotorDecoder.Mode.ESCAPE
                 || mode == MotorDecoder.Mode.LANDING;
@@ -70,7 +75,9 @@ public final class FlyBody {
                 // exploration bouts: real flies alternate walking bouts and pauses
                 st.exploreTimer -= dt;
                 if (st.exploreTimer <= 0) {
-                    boolean walk = st.random.nextDouble() < 0.45;
+                    double choice = st.random.nextDouble();
+                    boolean walk = choice < 0.5;
+                    spontaneousTakeoff = choice > 0.8 && cfg.flightEnabled;
                     st.boutForward = walk ? 0.2 + 0.3 * st.random.nextDouble() : 0;
                     st.boutYaw = walk ? (st.random.nextDouble() - 0.5) * 0.9 : (st.random.nextDouble() < 0.3 ? (st.random.nextDouble() - 0.5) : 0);
                     st.exploreTimer = 0.8 + 2.5 * st.random.nextDouble();
@@ -87,6 +94,16 @@ public final class FlyBody {
 
         // ---------------- mode arbitration on top of channels ----------------
         boolean jumpNow = false;
+        SensoryFrame.VisualObject threat = frame == null ? null : biggestThreat(frame);
+        if (st.startleCooldown > 0) st.startleCooldown--;
+        boolean looming = threat != null && !threat.flyLike && threat.angularSizeDeg >= 10
+                && threat.expansionDegPerS >= SensoryEncoders.LOOM_MIN_EXPANSION_DEG_PER_S;
+        if (!brainPresent && cfg.reflexLayer && st.startleCooldown == 0 && looming) {
+            // flies beyond maxBrains have no giant fibre: a plain looming reflex stands in for it
+            jumpNow = true;
+            st.startleCooldown = 30;
+            st.reflexDriving = true;
+        }
         switch (mode) {
             case ESCAPE -> {
                 if (st.escapeTicks == 0) jumpNow = true;
@@ -108,18 +125,37 @@ public final class FlyBody {
         double f = st.smoothedForward, yw = st.smoothedYaw;
 
         // ---------------- flight state ----------------
-        boolean wantFly = cfg.flightEnabled && (mode == MotorDecoder.Mode.FLYING || jumpNow);
-        if (wantFly && !st.flying) {
-            st.flying = true;
-            st.hoverY = fly.getY() + 1.2 + st.random.nextDouble();
+        // the brain decides to take off; the bout supplies the heading and duration it does not encode (see FlightBout)
+        float bodyYaw = fly.getYRot();
+        float threatYaw = threat == null ? bodyYaw : bodyYaw + threat.azimuthDeg;
+        boolean wantFly = cfg.flightEnabled && (mode == MotorDecoder.Mode.FLYING || jumpNow || spontaneousTakeoff);
+        boolean launch = false;
+        if (jumpNow && cfg.flightEnabled) {
+            st.bout.startEscape(threatYaw, st.random);
+            st.hoverY = fly.getY() + 1.8 + 1.2 * st.random.nextDouble();
+        } else if (looming && !st.bout.escaping() && cfg.flightEnabled && (st.flying || wantFly)) {
+            // still being chased while airborne: dodge again instead of sinking or cruising into the pursuer. The giant
+            // fibre cannot ask for this, its jump refractory runs in brain time and a loaded machine stretches it to 3-5 s
+            launch = !st.flying;
+            st.bout.startEscape(threatYaw, st.random);
+            st.hoverY = Math.max(st.hoverY, fly.getY() + 1);
+        } else if (wantFly && !st.flying) {
+            st.bout.startCruise(bodyYaw, st.random);
+            st.hoverY = fly.getY() + 1.2 + 1.5 * st.random.nextDouble();
+            launch = true;
         }
-        if (mode == MotorDecoder.Mode.LANDING || (st.flying && !cfg.flightEnabled)) {
+        if (wantFly) st.flying = true;
+        if (!cfg.flightEnabled || (mode == MotorDecoder.Mode.LANDING && !st.bout.escaping())) st.bout.stop();
+        if (!jumpNow && !launch) st.bout.step(fly.horizontalCollision, st.random);
+        boolean bout = st.bout.active();
+        if (bout && !st.bout.escaping()) st.reflexDriving = true;
+        if ((mode == MotorDecoder.Mode.LANDING && !bout) || (st.flying && !cfg.flightEnabled)) {
             if (fly.onGround() || fly.isInWater()) {
                 st.flying = false;
                 if (fly.decoder() != null) fly.decoder().setFlying(false);
             }
         }
-        if (st.flying && mode != MotorDecoder.Mode.FLYING && mode != MotorDecoder.Mode.LANDING && mode != MotorDecoder.Mode.ESCAPE
+        if (st.flying && !bout && mode != MotorDecoder.Mode.FLYING && mode != MotorDecoder.Mode.LANDING && mode != MotorDecoder.Mode.ESCAPE
                 && (fly.onGround() || fly.isInWater())) {
             st.flying = false;
             if (fly.decoder() != null) fly.decoder().setFlying(false);
@@ -127,7 +163,7 @@ public final class FlyBody {
 
         // ---------------- rotation ----------------
         double turnRate = st.flying ? cfg.flightTurnRateDegPerS : cfg.turnRateDegPerS;
-        float newYaw = fly.getYRot() + (float) (yw * turnRate * dt);
+        float newYaw = bout ? bodyYaw + st.bout.turnFrom(bodyYaw, (float) (turnRate * dt)) : bodyYaw + (float) (yw * turnRate * dt);
         fly.setYRot(newYaw);
         fly.yBodyRot = newYaw;
         fly.yHeadRot = newYaw;
@@ -137,30 +173,27 @@ public final class FlyBody {
         Vec3 forward = WorldSenses.forward(newYaw);
         double scale = fly.getFlyScale();
         double speedPerTick = (st.flying ? cfg.flightSpeedBlocksPerS : cfg.walkSpeedBlocksPerS) * scale / 20.0;
-        Vec3 target = forward.scale(f * speedPerTick);
+        // flies sideslip: during a bout the velocity follows the heading at once while the body is still turning
+        Vec3 target = bout ? WorldSenses.forward(st.bout.headingDeg()).scale(st.bout.speed() * speedPerTick) : forward.scale(f * speedPerTick);
         Vec3 v = fly.getDeltaMovement();
         if (jumpNow) {
             // giant-fibre escape: ~30 ms jump backwards/upwards, then flight if enabled
-            Vec3 away = forward.scale(-1);
-            SensoryFrame.VisualObject threat = frame == null ? null : biggestObject(frame);
-            if (threat != null) {
-                Vec3 t = WorldSenses.toWorld((float) Math.cos(Math.toRadians(threat.azimuthDeg)), 0f,
-                        (float) Math.sin(Math.toRadians(threat.azimuthDeg)), newYaw);
-                away = t.scale(-1);
-            }
+            Vec3 away = bout ? WorldSenses.forward(st.bout.headingDeg()) : WorldSenses.forward(threatYaw).scale(-1);
             v = new Vec3(away.x * 0.35 * scale, 0.42 * scale, away.z * 0.35 * scale);
         } else if (st.flying) {
             fly.setNoGravity(true);
             double vy;
-            boolean decoderAirborne = mode == MotorDecoder.Mode.FLYING || mode == MotorDecoder.Mode.ESCAPE;
-            if (mode == MotorDecoder.Mode.LANDING || !decoderAirborne) {
+            boolean decoderAirborne = bout || mode == MotorDecoder.Mode.FLYING || mode == MotorDecoder.Mode.ESCAPE;
+            if (!decoderAirborne) {
                 // the decoder has left flight (LANDING, or the FLYING->IDLE exit once wing power is gone, or no brain):
                 // descend until onGround/isInWater clears st.flying above; hovering forever would deadlock the body
                 vy = -0.09;
             } else {
                 double err = st.hoverY - fly.getY();
-                vy = Mth.clamp(err * 0.15, -0.08, 0.08) + 0.01 * Math.sin(fly.tickCount * 0.6);
-                if (fly.verticalCollision && err > 0) st.hoverY = fly.getY();
+                vy = Mth.clamp(err * 0.15, -0.08, st.bout.escaping() ? 0.2 : 0.08) + 0.01 * Math.sin(fly.tickCount * 0.6);
+                if (launch) vy = 0.25;
+                else if (err > 0) vy = Math.max(vy, v.y * 0.8); // keep the momentum of the jump
+                if (fly.verticalCollision && !fly.verticalCollisionBelow && err > 0) st.hoverY = fly.getY();
             }
             v = new Vec3(v.x * 0.75 + target.x * 0.25, vy, v.z * 0.75 + target.z * 0.25);
             if (fly.horizontalCollision && decoderAirborne) st.hoverY = fly.getY() + 0.5;
@@ -176,14 +209,15 @@ public final class FlyBody {
         fly.move(MoverType.SELF, fly.getDeltaMovement());
 
         // ---------------- animation state ----------------
-        float targetProb = cmd == null ? 0 : (float) Mth.clamp(cmd.feed * 1.5, 0, 1);
-        if (mode == MotorDecoder.Mode.FEED) targetProb = Math.max(targetProb, 0.7f);
+        float targetProb = mode == MotorDecoder.Mode.FEED ? (float) Mth.clamp(cmd.feed * 1.5, 0.7, 1) : 0;
         st.proboscis += (targetProb - st.proboscis) * 0.3f;
     }
 
-    private static SensoryFrame.VisualObject biggestObject(SensoryFrame frame) {
+    /** The object that looms most, or null when nothing is approaching. */
+    private static SensoryFrame.VisualObject biggestThreat(SensoryFrame frame) {
         SensoryFrame.VisualObject best = null;
         for (SensoryFrame.VisualObject o : frame.objects) {
+            if (o.expansionDegPerS <= 0) continue;
             if (best == null || o.expansionDegPerS * o.angularSizeDeg > best.expansionDegPerS * best.angularSizeDeg) best = o;
         }
         return best;

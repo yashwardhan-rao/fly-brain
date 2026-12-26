@@ -3,6 +3,20 @@
 All notable changes to the Fruit Fly Connectome mod are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- Flies now escape from an approaching player. They used to jump at a stray giant-fibre spike 8-9 blocks away, hover,
+  drop back down and be in the jump refractory when the player arrived. Slow expansion no longer counts as looming, and an
+  escape is a real flight away from the threat (`FlightBout`).
+- Flies no longer freeze near players, other flies or food: `FEED`/`GROOM` require receptor contact, `BRAKE`/`HALT`/`SONG`
+  come in bouts of at most 2 s (`BACKWARD` 4 s), and a player's CO2 is only smelled within 3 blocks.
+- Flies without a brain (beyond `maxBrains`) escape by reflex.
+
+### Added
+- Occasional spontaneous flights in the reflex layer.
+- `gradlew runGametest`: whole-loop behaviour test on a headless Minecraft server.
+
 ## [0.1.0] - 2026-09-03
 
 Initial release, built on the day the male CNS connectome paper (Berg et al., *Cell* 2026) was published.
