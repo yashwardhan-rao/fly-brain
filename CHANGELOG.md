@@ -21,6 +21,10 @@ All notable changes to the Fruit Fly Connectome mod are recorded here. The forma
 - Occasional spontaneous flights in the reflex layer.
 - `gradlew runGametest`: whole-loop behaviour test on a headless Minecraft server.
 
+### Changed
+- Brain simulation needs about a fifth less CPU per tick with identical spikes: compact per-neuron state and fewer memory
+  accesses per synapse in `LifNetwork`.
+
 ## [0.1.0] - 2026-09-03
 
 Initial release, built on the day the male CNS connectome paper (Berg et al., *Cell* 2026) was published.

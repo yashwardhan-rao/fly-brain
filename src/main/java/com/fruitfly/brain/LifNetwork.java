@@ -22,9 +22,19 @@ public final class LifNetwork {
     public final LifConfig cfg;
     public final int n;
 
-    private final float[] v;
-    private final int[] refUntil;
-    private final int[] pending;          // pending delayed inputs per neuron (count)
+    /**
+     * Membrane state, STRIDE values per neuron side by side so that integrating one costs a single cache miss: V membrane
+     * potential, G synaptic drive (mV, unused in delta-synapse mode), INJ injected mV per step, REF the step until which it
+     * is refractory (int bits).
+     */
+    private final float[] state;
+    private static final int STRIDE = 4, V = 0, G = 1, INJ = 2, REF = 3;
+    /**
+     * Step at which the last input on its way to a neuron arrives (0 or less = nothing sent yet), IDLE when the neuron is
+     * not in the active list. One array for both, because spike delivery looks it up at every single synapse.
+     */
+    private final int[] lastArrival;
+    private static final int IDLE = Integer.MIN_VALUE;
     private final float[][] delayBuf;     // [delaySteps+1][n]
     private final int slots;
     private final int delaySteps;
@@ -33,7 +43,6 @@ public final class LifNetwork {
     private final float vRest, vThr, vReset, idleEps;
     private final float[] preScale;       // per presynaptic neuron: sign * wSyn * gain (* inhGain)
     private final float maxJump;
-    private final float[] g;              // synaptic drive variable (mV), null in delta-synapse mode
     private final boolean expSyn;
     private final float synDecay;         // exp(-dt/tauSyn)
     private final float synCoupling;      // exact contribution of g to v over one step
@@ -42,7 +51,6 @@ public final class LifNetwork {
     private final float adaptInc, adaptDecay;
     private final boolean adapt;
 
-    private final boolean[] active;
     private int[] activeList;
     private int activeCount;
 
@@ -56,7 +64,6 @@ public final class LifNetwork {
     private int stimCount;
     private final boolean[] inStim;
 
-    private final float[] inject;         // mV per step
     private int[] injectList = new int[64];
     private int injectCount;
     private final boolean[] inInject;
@@ -78,9 +85,9 @@ public final class LifNetwork {
         this.c = c;
         this.cfg = cfg.copy();
         this.n = c.n;
-        this.v = new float[n];
-        this.refUntil = new int[n];
-        this.pending = new int[n];
+        this.state = new float[n * STRIDE];
+        this.lastArrival = new int[n];
+        Arrays.fill(lastArrival, IDLE);
         this.delaySteps = this.cfg.delaySteps();
         this.slots = delaySteps + 1;
         this.delayBuf = new float[slots][n];
@@ -110,7 +117,6 @@ public final class LifNetwork {
             inScale = null;
         }
         this.expSyn = this.cfg.synTauMs > 0;
-        this.g = expSyn ? new float[n] : null;
         if (expSyn) {
             double tau = this.cfg.synTauMs, tm = this.cfg.tauMs, dt = this.cfg.dtMs;
             this.synDecay = (float) Math.exp(-dt / tau);
@@ -125,8 +131,7 @@ public final class LifNetwork {
         this.thrAdd = adapt ? new float[n] : null;
         this.adaptInc = (float) this.cfg.adaptIncMv;
         this.adaptDecay = (float) Math.exp(-this.cfg.dtMs / Math.max(1e-3, this.cfg.adaptTauMs));
-        Arrays.fill(v, vRest);
-        this.active = new boolean[n];
+        for (int i = 0; i < n; i++) state[i * STRIDE + V] = vRest;
         this.activeList = new int[Math.max(1024, n / 16)];
         int threads = this.cfg.threads > 0 ? this.cfg.threads : Math.max(1, Math.min(8, Runtime.getRuntime().availableProcessors() - 2));
         this.nWorkers = Math.max(1, threads);
@@ -136,7 +141,6 @@ public final class LifNetwork {
         this.spikeCount = new int[nWorkers];
         this.stimProb = new float[n];
         this.inStim = new boolean[n];
-        this.inject = new float[n];
         this.inInject = new boolean[n];
         this.spikeCountTick = new int[n];
         this.rateEma = new float[n];
@@ -183,7 +187,7 @@ public final class LifNetwork {
     public void setInjectedCurrent(int i, double mvPerMs) {
         float perStep = (float) (mvPerMs * cfg.dtMs);
         if (perStep != 0f) {
-            inject[i] = perStep;
+            state[i * STRIDE + INJ] = perStep;
             if (!inInject[i]) {
                 inInject[i] = true;
                 if (injectCount == injectList.length) injectList = Arrays.copyOf(injectList, injectCount * 2);
@@ -191,14 +195,14 @@ public final class LifNetwork {
             }
             activate(i);
         } else if (inInject[i]) {
-            inject[i] = 0f;
+            state[i * STRIDE + INJ] = 0f;
         }
     }
 
     public void clearInjectedCurrents() {
         for (int k = 0; k < injectCount; k++) {
             int i = injectList[k];
-            inject[i] = 0f;
+            state[i * STRIDE + INJ] = 0f;
             inInject[i] = false;
         }
         injectCount = 0;
@@ -242,8 +246,8 @@ public final class LifNetwork {
                 stimList[w++] = i;
                 if (rng.nextFloat() < p) {
                     emitSpike(i);
-                    v[i] = vReset;
-                    refUntil[i] = step + refSteps;
+                    state[i * STRIDE + V] = vReset;
+                    state[i * STRIDE + REF] = Float.intBitsToFloat(step + refSteps);
                     activate(i);
                 }
             }
@@ -254,9 +258,9 @@ public final class LifNetwork {
             int w = 0;
             for (int k = 0; k < injectCount; k++) {
                 int i = injectList[k];
-                if (inject[i] == 0f) { inInject[i] = false; continue; }
+                if (state[i * STRIDE + INJ] == 0f) { inInject[i] = false; continue; }
                 injectList[w++] = i;
-                if (!active[i]) activate(i);
+                activate(i);
             }
             injectCount = w;
         }
@@ -306,15 +310,17 @@ public final class LifNetwork {
         int sc = 0;
         int w = s;
         final int[] list = activeList;
+        final float[] st = state;
+        final float[] norm = maxJump > 0f ? null : inScale; // with a cap the scaling is applied per synapse, see emitSpike
         for (int k = s; k < e; k++) {
             final int i = list[k];
             float input = in[i];
-            if (input != 0f) {
-                in[i] = 0f;
-                pending[i]--;
-            }
-            float vi = v[i];
-            boolean refractory = step < refUntil[i];
+            in[i] = 0f;
+            if (norm != null) input *= norm[i];
+            final int o = i * STRIDE;
+            float vi = st[o + V];
+            final float inj = st[o + INJ];
+            boolean refractory = step < Float.floatToRawIntBits(st[o + REF]);
             float ta = 0f;
             if (adapt) {
                 ta = thrAdd[i] * adaptDecay;
@@ -324,11 +330,11 @@ public final class LifNetwork {
             boolean spiked = false;
             if (expSyn) {
                 // Shiu et al. 2024 formulation: inputs add to g; g drives v and decays; both frozen while refractory
-                gi = g[i] + input;
+                gi = st[o + G] + input;
                 if (refractory) {
                     vi = vReset;
                 } else {
-                    vi = vRest + (vi - vRest) * decay + gi * synCoupling + inject[i];
+                    vi = vRest + (vi - vRest) * decay + gi * synCoupling + inj;
                     gi *= synDecay;
                     if (vi >= vThr + ta) {
                         spiked = true;
@@ -336,35 +342,41 @@ public final class LifNetwork {
                         gi = 0f;
                     }
                 }
-                g[i] = gi;
+                st[o + G] = gi;
             } else if (refractory) {
                 vi = vReset; // clamp during refractory period; inputs arriving now are dropped
             } else {
-                vi = vRest + (vi - vRest) * decay + input + inject[i];
+                vi = vRest + (vi - vRest) * decay + input + inj;
                 if (vi >= vThr + ta) {
                     spiked = true;
                     vi = vReset;
                 }
             }
             if (spiked) {
-                refUntil[i] = step + refSteps;
+                st[o + REF] = Float.intBitsToFloat(step + refSteps);
                 refractory = true;
                 if (adapt) thrAdd[i] = ta + adaptInc;
                 if (sc == sb.length) sb = spikeBuf[worker] = Arrays.copyOf(sb, sc * 2);
                 sb[sc++] = i;
             }
-            v[i] = vi;
-            boolean keep = refractory || pending[i] > 0 || inject[i] != 0f || Math.abs(vi - vRest) > idleEps
-                    || Math.abs(gi) > idleEps || (adapt && thrAdd[i] > idleEps);
+            st[o + V] = vi;
+            boolean keep = refractory || inj != 0f || Math.abs(vi - vRest) > idleEps
+                    || Math.abs(gi) > idleEps || (adapt && thrAdd[i] > idleEps) || (lastArrival[i] > step && inputPending(i));
             if (keep) {
                 list[w++] = i;
             } else {
-                v[i] = vRest;
-                active[i] = false;
+                st[o + V] = vRest;
+                lastArrival[i] = IDLE;
             }
         }
         spikeCount[worker] = sc;
         return w;
+    }
+
+    /** Whether any input is on its way; excitation and inhibition arriving together can cancel exactly. */
+    private boolean inputPending(int i) {
+        for (float[] slot : delayBuf) if (slot[i] != 0f) return true;
+        return false;
     }
 
     /** Run for approximately {@code ms} milliseconds of simulated time. */
@@ -374,11 +386,15 @@ public final class LifNetwork {
     }
 
     private void activate(int i) {
-        if (!active[i]) {
-            active[i] = true;
-            if (activeCount == activeList.length) activeList = Arrays.copyOf(activeList, activeCount * 2);
-            activeList[activeCount++] = i;
+        if (lastArrival[i] == IDLE) {
+            lastArrival[i] = 0;
+            append(i);
         }
+    }
+
+    private void append(int i) {
+        if (activeCount == activeList.length) activeList = Arrays.copyOf(activeList, activeCount * 2);
+        activeList[activeCount++] = i;
     }
 
     private void emitSpike(int i) {
@@ -408,18 +424,22 @@ public final class LifNetwork {
         final short[] wgt = c.weight;
         final int a = c.rowPtr[i], b = c.rowPtr[i + 1];
         final float cap = maxJump;
-        final float[] norm = inScale;
+        final float[] norm = cap > 0f ? inScale : null; // without a cap the input is scaled once, on arrival
+        final int arrival = (int) stepIndex + delaySteps;
+        final int[] last = lastArrival;
         for (int k = a; k < b; k++) {
             final int j = post[k];
             float jump = scale * (wgt[k] & 0xFFFF);
-            if (norm != null) jump *= norm[j];
             if (cap > 0f) {
+                if (norm != null) jump *= norm[j];
                 if (jump > cap) jump = cap; else if (jump < -cap) jump = -cap;
             }
-            if (out[j] == 0f) pending[j]++;
             out[j] += jump;
-            if (out[j] == 0f) pending[j]--; // exact cancellation: keep counter consistent
-            if (!active[j]) activate(j);
+            final int before = last[j];
+            if (before != arrival) {
+                last[j] = arrival;
+                if (before == IDLE) append(j);
+            }
         }
     }
 
@@ -431,7 +451,7 @@ public final class LifNetwork {
     /** Smoothed firing rate (Hz) of neuron i, updated at tick boundaries. */
     public float rateHz(int i) { return rateEma[i]; }
 
-    public float membrane(int i) { return v[i]; }
+    public float membrane(int i) { return state[i * STRIDE + V]; }
     public int activeNeurons() { return activeCount; }
     public long totalSpikes() { return totalSpikes; }
     public long stepIndex() { return stepIndex; }
@@ -487,13 +507,11 @@ public final class LifNetwork {
 
     /** Reset all state (membranes, pending input, counters), keeping stimuli configuration cleared. */
     public void reset() {
-        Arrays.fill(v, vRest);
-        Arrays.fill(refUntil, 0);
-        Arrays.fill(pending, 0);
+        Arrays.fill(state, 0f);
+        for (int i = 0; i < n; i++) state[i * STRIDE + V] = vRest;
+        Arrays.fill(lastArrival, IDLE);
         for (float[] s : delayBuf) Arrays.fill(s, 0f);
-        Arrays.fill(active, false);
         if (thrAdd != null) Arrays.fill(thrAdd, 0f);
-        if (g != null) Arrays.fill(g, 0f);
         activeCount = 0;
         clearStimuli();
         clearInjectedCurrents();

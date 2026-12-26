@@ -119,6 +119,41 @@ class LifNetworkTest {
     }
 
     @Test
+    void postsynapticGainScalesTheInputWithAndWithoutAJumpCap() {
+        for (double cap : new double[]{0, 1}) {
+            SyntheticConnectome s = new SyntheticConnectome();
+            int pre = s.neuron("A", 1, "L"), full = s.neuron("B", 1, "L"), quarter = s.neuron("C", 1, "L");
+            s.edge(pre, full, 10);
+            s.edge(pre, quarter, 10); // 2.75 mV
+            LifConfig cfg = fastConfig();
+            cfg.maxJumpMv = cap;
+            LifNetwork net = new LifNetwork(s.build(), cfg);
+            net.setPostsynapticGain(new int[]{quarter}, 0.25);
+            net.forceSpike(pre);
+            net.runMs(1.1);
+            assertEquals(cap == 0 ? 2.75 : 1, net.membrane(full) + 52, 0.05);
+            assertEquals(2.75 / 4, net.membrane(quarter) + 52, 0.05);
+        }
+    }
+
+    @Test
+    void inputsThatCancelLeaveNobodyActive() {
+        SyntheticConnectome s = new SyntheticConnectome();
+        int exc = s.neuron("E", 1, "L"), inh = s.neuron("I", -1, "L"), post = s.neuron("B", 1, "L");
+        s.edge(exc, post, 30);
+        s.edge(inh, post, 30);
+        LifNetwork net = new LifNetwork(s.build(), fastConfig());
+        net.forceSpike(exc);
+        assertEquals(1, net.activeNeurons());
+        net.forceSpike(inh);
+        net.step();
+        assertEquals(0, net.activeNeurons());
+        net.forceSpike(exc);
+        net.runMs(3);
+        assertEquals(1, net.spikesThisTick(post), "a neuron that went idle must wake up again");
+    }
+
+    @Test
     void inhibitionPreventsFiring() {
         SyntheticConnectome s = new SyntheticConnectome();
         int exc = s.neuron("E", 1, "L");
