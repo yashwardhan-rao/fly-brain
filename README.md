@@ -1,10 +1,20 @@
 # Fly Brain Minecraft
 
-[![build](https://github.com/blendi-remade/fly-brain-minecraft/actions/workflows/build.yml/badge.svg)](https://github.com/blendi-remade/fly-brain-minecraft/actions/workflows/build.yml)
 [![code: MIT](https://img.shields.io/badge/code-MIT-blue.svg)](LICENSE)
 [![data: CC BY 4.0](https://img.shields.io/badge/data-CC%20BY%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by/4.0/)
 
 A Fabric mod for Minecraft 1.21.1 that runs the complete male fruit fly nervous system inside a fly mob.
+
+This is a fork of [blendi-remade/fly-brain-minecraft](https://github.com/blendi-remade/fly-brain-minecraft), the original
+project. What this version changes:
+
+- Flies escape from an approaching player with a real flight away, instead of a jump and a hover.
+- Flies no longer freeze on the ground near players, other flies or food.
+- A looming reflex steps in when the brain runs late on a busy machine, and for flies beyond the `maxBrains` limit.
+- The brain simulation needs about a fifth less CPU per tick, with identical spikes.
+- `./gradlew runGametest` tests the behaviour of the flies on a headless Minecraft server.
+
+Details are in the [changelog](CHANGELOG.md).
 
 The connectome is the male *Drosophila melanogaster* central nervous system released by Janelia, Google Research and
 the Cambridge connectomics group (neuPrint `male-cns:v1.0`, Berg et al., *Cell*, September 2026): 176,422 neurons and
@@ -57,11 +67,18 @@ scaffolding is spelled out in [docs/REFERENCE.md](docs/REFERENCE.md) and [docs/V
 Requirements: Minecraft 1.21.1, Fabric Loader 0.17.3 or newer, Fabric API for 1.21.1, Java 21 or newer. A machine with
 8 or more cores keeps one fly in real time; more flies share the cores (`maxBrains`, default 4).
 
-Install: put `fruitfly-connectome-<version>.jar` and the Fabric API jar into `.minecraft/mods/`. The 23 MB connectome is
-inside the jar, nothing is downloaded at runtime. To build from source run `./gradlew build` (JDK 21 or newer); the jar
-lands in `build/libs/`.
+Build the mod from source (JDK 21 or newer):
 
-Then, in a world:
+```bash
+git clone https://github.com/yashwardhan-rao/fly-brain.git
+cd fly-brain
+./gradlew build
+```
+
+Then put `build/libs/fruitfly-connectome-0.1.0.jar` (not the `-sources` one) and the Fabric API jar into
+`.minecraft/mods/`. The 23 MB connectome is inside the jar, nothing is downloaded at runtime.
+
+In a world:
 
 1. `/fruitfly spawn` (or use the Fruit Fly Spawn Egg from the creative menu). `/fruitfly spawn big` gives a 2.5x fly.
 2. Press **B** for the brain view and **H** for the neuroscope.
@@ -134,8 +151,9 @@ means over one 50 ms tick.
 | Scripted apple scenario | odor, approach, tarsal then labellar sugar contact, FEED with MN9 at 60 Hz |
 | Speed (32 cores, 8 worker threads) | 25-60 ms of compute per 50 ms tick; the runner falls behind rather than skipping neural time |
 
-56 JUnit tests cover the integrator, the retina geometry, the encoders and the decoder. Full protocol and numbers:
-[docs/VALIDATION.md](docs/VALIDATION.md).
+69 JUnit tests cover the integrator, the retina geometry, the encoders, the decoder and the escape flights. They run with
+`./gradlew build`. `./gradlew runGametest` checks escapes and walking in a real game world. Full protocol and numbers for
+the benches: [docs/VALIDATION.md](docs/VALIDATION.md).
 
 ## Rebuilding the data
 
@@ -196,5 +214,6 @@ src/main/java/com/fruitfly              mod entrypoint, config, brain service, c
 src/client/java/com/fruitfly/client     renderer, model, brain view, neuroscope, in-world overlay
 src/main/resources/connectome           the bundled connectome (23 MB)
 src/test/java                           JUnit tests
+src/gametest                            behaviour tests on a headless Minecraft server
 docs/                                   ARCHITECTURE.md, REFERENCE.md, VALIDATION.md, FOLLOWUPS.md, research notes
 ```
