@@ -22,6 +22,9 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class FlyBrainService {
     public static final String BUNDLED_RESOURCE = "/connectome/malecns-v1.0.flyb.gz";
 
+    /** A brain whose fly stopped sensing (paused game, frozen ticks) stands still after this long; longer than a lag spike. */
+    private static final double IDLE_TIMEOUT_MS = 500;
+
     private final FruitFlyConfig config;
     private volatile Connectome connectome;
     private volatile PopulationIndex populations;
@@ -98,6 +101,7 @@ public final class FlyBrainService {
         if (config.projectionNeuronInputGain != 1.0) r.net.setPostsynapticGain(populations.resolve("class:ALPN"), config.projectionNeuronInputGain);
         r.setActionErrorHandler(t -> FruitFlyMod.LOGGER.warn("Brain {}: queued action failed: {}", name, t.toString()));
         for (String spec : hudPopulations()) r.watch(spec);
+        r.setIdleTimeoutMs(IDLE_TIMEOUT_MS);
         runners.add(r);
         r.start();
         return r;

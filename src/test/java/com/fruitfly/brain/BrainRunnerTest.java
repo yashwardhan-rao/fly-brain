@@ -206,4 +206,35 @@ class BrainRunnerTest {
         assertFalse(r.isAlive(), "close() stops the brain thread");
         assertNull(r.failure());
     }
+
+    @Test
+    void theBrainStandsStillWhileItsInputStops() throws InterruptedException {
+        Pair p = new Pair();
+        BrainRunner r = new BrainRunner(p.c, fastConfig(), 5, "idle");
+        try {
+            r.setIdleTimeoutMs(60);
+            r.start();
+            assertTrue(waitForTicks(r, 1), "runs at first");
+            long deadline = System.currentTimeMillis() + 5000;
+            while (!r.isStarved() && System.currentTimeMillis() < deadline) Thread.sleep(5);
+            Thread.sleep(50); // let a tick that is under way finish
+            long still = r.ticksCompleted();
+            Thread.sleep(100);
+            assertEquals(still, r.ticksCompleted(), "no ticks without input");
+            assertTrue(r.isAlive());
+
+            AtomicInteger ran = new AtomicInteger();
+            r.submit(net -> ran.incrementAndGet());
+            assertTrue(waitForTicks(r, still + 1), "input wakes it up");
+            assertEquals(1, ran.get());
+        } finally {
+            r.close();
+        }
+    }
+
+    private static boolean waitForTicks(BrainRunner r, long ticks) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 5000;
+        while (r.ticksCompleted() < ticks && System.currentTimeMillis() < deadline) Thread.sleep(2);
+        return r.ticksCompleted() >= ticks;
+    }
 }

@@ -11,7 +11,10 @@ project. What this version changes:
 - Flies escape from an approaching player with a real flight away, instead of a jump and a hover.
 - Flies no longer freeze on the ground near players, other flies or food.
 - A looming reflex steps in when the brain runs late on a busy machine, and for flies beyond the `maxBrains` limit.
-- The brain simulation needs about a fifth less CPU per tick, with identical spikes.
+- The brain simulation is 1.5 to 2.7 times faster in single-brain benchmarks of active scenes, on a third to a sixth of
+  the CPU and with matching firing rates. The in-game tests with four or five
+  brains at once showed no consistent gain on a laptop; several brains still run slower than real time there.
+- Brains stop while the game is paused.
 - `./gradlew runGametest` tests the behaviour of the flies on a headless Minecraft server.
 
 Details are in the [changelog](CHANGELOG.md).
@@ -64,8 +67,8 @@ scaffolding is spelled out in [docs/REFERENCE.md](docs/REFERENCE.md) and [docs/V
 
 ## Quick start
 
-Requirements: Minecraft 1.21.1, Fabric Loader 0.17.3 or newer, Fabric API for 1.21.1, Java 21 or newer. A machine with
-8 or more cores keeps one fly in real time; more flies share the cores (`maxBrains`, default 4).
+Requirements: Minecraft 1.21.1, Fabric Loader 0.17.3 or newer, Fabric API for 1.21.1, Java 21 or newer. Each brain
+runs on one CPU thread, so leave a core free per fly (`maxBrains`, default 4).
 
 Build the mod from source (JDK 21 or newer):
 
@@ -123,7 +126,7 @@ membrane time constant 20 ms, synaptic time constant 5 ms, rest and reset at -52
 2.2 ms, synaptic delay 1.8 ms, and each synapse adds 0.275 mV times a global gain. Acetylcholine, monoamines and unclear
 transmitters are excitatory, GABA, glutamate and histamine are inhibitory. There is no spontaneous activity: every spike
 traces back to a sensory neuron. Only neurons that are away from rest or have pending input are integrated, so cost scales
-with activity, not network size.
+with activity; a very active brain is stepped as a whole, which is then cheaper.
 
 The one calibration choice is the global gain of 0.65. The published weight was fitted to the FlyWire female brain, which
 has fewer synapses per neuron than the male dataset; at the literal weight the male network over-excites. The gain was
@@ -149,9 +152,9 @@ means over one 50 ms tick.
 | Looming (LC4 and LPLC2 at 150 Hz) | giant fibre 330-380 Hz, DNp04 230-250 Hz, TTMn 60-80 Hz, decoder enters ESCAPE |
 | Johnston's organ wind and grooming neurons at 150 Hz | aDN1 180-210 Hz, aDN2 130-150 Hz |
 | Scripted apple scenario | odor, approach, tarsal then labellar sugar contact, FEED with MN9 at 60 Hz |
-| Speed (32 cores, 8 worker threads) | 25-60 ms of compute per 50 ms tick; the runner falls behind rather than skipping neural time |
+| Speed (32 cores, 8 worker threads, original release) | 25-60 ms of compute per 50 ms tick; the runner falls behind rather than skipping neural time |
 
-69 JUnit tests cover the integrator, the retina geometry, the encoders, the decoder and the escape flights. They run with
+78 JUnit tests cover the integrator, the retina geometry, the encoders, the decoder and the escape flights. They run with
 `./gradlew build`. `./gradlew runGametest` checks escapes and walking in a real game world. Full protocol and numbers for
 the benches: [docs/VALIDATION.md](docs/VALIDATION.md).
 

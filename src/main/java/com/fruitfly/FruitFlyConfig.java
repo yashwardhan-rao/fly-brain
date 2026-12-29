@@ -18,7 +18,7 @@ public final class FruitFlyConfig {
     public double brainMsPerTick = 50;
     /** Global synaptic gain (see LifConfig.gain). */
     public double synapticGain = 0.65;
-    /** Worker threads per brain (0 = auto). */
+    /** Worker threads per brain while few neurons are active (0 = auto: 1). A busy brain always uses one thread. */
     public int brainThreads = 0;
     /** Maximum simultaneously simulated flies; additional flies idle with a reflex-only body. */
     public int maxBrains = 4;

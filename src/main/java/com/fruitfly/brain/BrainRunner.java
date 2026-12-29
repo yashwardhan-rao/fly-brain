@@ -34,6 +34,8 @@ public final class BrainRunner implements AutoCloseable {
     private volatile double lastTickWallMs;
     private volatile double realTimeFactor = 1.0;
     private volatile Throwable failure;
+    private volatile long idleTimeoutNanos;
+    private volatile long lastSubmitNanos = System.nanoTime();
 
     public BrainRunner(Connectome c, LifConfig cfg, double tickMs, String name) {
         this.net = new LifNetwork(c, cfg);
@@ -73,7 +75,26 @@ public final class BrainRunner implements AutoCloseable {
     public void setActionErrorHandler(Consumer<Throwable> handler) { this.actionErrorHandler = handler; }
 
     /** Queue a mutation (stimulus update etc.) to run on the brain thread before the next tick. */
-    public void submit(Consumer<LifNetwork> action) { inbox.add(action); }
+    public void submit(Consumer<LifNetwork> action) {
+        inbox.add(action);
+        lastSubmitNanos = System.nanoTime();
+    }
+
+    /**
+     * Stop ticking when nothing was {@link #submit}ted for this long, and resume with the next submission (0 = never, the
+     * default). The game submits senses every tick, so the brain stands still whenever its fly does: pause menu,
+     * {@code /tick freeze}, a chunk that is loaded but not ticking.
+     */
+    public void setIdleTimeoutMs(double ms) {
+        lastSubmitNanos = System.nanoTime();
+        idleTimeoutNanos = (long) (ms * 1e6);
+    }
+
+    /** True while the brain stands still because its input stopped. */
+    public boolean isStarved() {
+        long timeout = idleTimeoutNanos;
+        return timeout > 0 && System.nanoTime() - lastSubmitNanos > timeout;
+    }
 
     public BrainSnapshot snapshot() { return snapshot; }
     public long ticksCompleted() { return ticksCompleted; }
@@ -93,7 +114,7 @@ public final class BrainRunner implements AutoCloseable {
         final long tickNanos = (long) (tickMs * 1_000_000L);
         try {
             while (running.get()) {
-                if (paused.get()) {
+                if (paused.get() || isStarved()) {
                     drainInbox();
                     LockSupport.parkNanos(5_000_000L);
                     nextDeadline = System.nanoTime();

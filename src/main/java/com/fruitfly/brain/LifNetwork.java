@@ -11,6 +11,11 @@ import java.util.SplittableRandom;
  * Only neurons that are away from rest, refractory, or have pending input are integrated each step ("active set"),
  * so a quiet brain is cheap and cost scales with actual activity rather than network size.</p>
  *
+ * <p>Above {@link LifConfig#denseThreshold} active neurons (any fly in daylight) following a list in random order costs more
+ * than visiting everyone in memory order. The network then switches to dense stepping: plain arrays, a loop the JIT
+ * vectorises, and no per-synapse bookkeeping. Both follow the same equations. Dense stepping adds inputs in a different
+ * order and does not snap neurons near rest, so in a chaotic network individual spikes differ while firing rates agree.</p>
+ *
  * <p>Sensory input: {@link #setStimulusRate(int, double)} makes a neuron fire as a Poisson process at the given rate
  * (the neuron becomes a spike generator, as in Shiu et al. 2024); {@link #setInjectedCurrent(int, double)} adds a
  * constant depolarising drive (mV/ms) for graded inputs (e.g. lamina cells in the dark).</p>
@@ -52,7 +57,21 @@ public final class LifNetwork {
     private final boolean adapt;
 
     private int[] activeList;
-    private int activeCount;
+    private int activeCount;                // in dense stepping: refreshed every DENSE_RECOUNT_STEPS
+
+    /** Neurons per block in dense stepping, so that integrating and scanning a block stays in the L1 cache. */
+    private static final int BLOCK = 2048;
+    private static final int DENSE_RECOUNT_STEPS = 50;
+    /** Added and subtracted to flush values that would decay into (very slow) subnormal floats. */
+    private static final float TINY = 1e-6f;
+    private final int denseOn, denseOff;    // active neurons above / below which stepping switches (hysteresis)
+    private boolean dense;
+    private float[] dv, dg;                 // membrane and synaptic drive while dense; state[] keeps INJ and REF
+    private int[] refList;                  // refractory neurons while dense ...
+    private float[] refG;                   // ... and their frozen synaptic drive
+    private int refCount;
+    private int[] scaled;                   // neurons with an input scaling other than 1 (null = recompute)
+    private int denseSteps;
 
     private final int nWorkers;
     private final int parallelThreshold;
@@ -133,7 +152,12 @@ public final class LifNetwork {
         this.adaptDecay = (float) Math.exp(-this.cfg.dtMs / Math.max(1e-3, this.cfg.adaptTauMs));
         for (int i = 0; i < n; i++) state[i * STRIDE + V] = vRest;
         this.activeList = new int[Math.max(1024, n / 16)];
-        int threads = this.cfg.threads > 0 ? this.cfg.threads : Math.max(1, Math.min(8, Runtime.getRuntime().availableProcessors() - 2));
+        boolean canDense = this.cfg.denseThreshold >= 0 && expSyn && !adapt && maxJump <= 0f && vThr > vRest;
+        this.denseOn = canDense ? this.cfg.denseThreshold : Integer.MAX_VALUE;
+        this.denseOff = canDense ? (int) (0.7 * denseOn) : 0;
+        // below the dense threshold the hand-over to other threads costs more than it saves
+        int auto = canDense ? 1 : Math.max(1, Math.min(8, Runtime.getRuntime().availableProcessors() - 2));
+        int threads = this.cfg.threads > 0 ? this.cfg.threads : auto;
         this.nWorkers = Math.max(1, threads);
         this.parallelThreshold = Math.max(64, this.cfg.parallelThreshold);
         this.spikeBuf = new int[nWorkers][];
@@ -223,6 +247,7 @@ public final class LifNetwork {
             Arrays.fill(inScale, 1f);
         }
         for (int i : ids) inScale[i] *= (float) gain;
+        scaled = null;
     }
 
     /** Current postsynaptic input scaling of neuron i (1 = literal). */
@@ -232,6 +257,20 @@ public final class LifNetwork {
 
     /** Advance one integration step (cfg.dtMs). */
     public void step() {
+        if (dense) {
+            if (++denseSteps % DENSE_RECOUNT_STEPS == 0) {
+                activeCount = countActive();
+                if (activeCount < denseOff) leaveDense();
+            }
+        } else if (activeCount > denseOn) {
+            enterDense();
+        }
+        if (dense) stepDense(); else stepSparse();
+        stepIndex++;
+        simTimeMs += cfg.dtMs;
+    }
+
+    private void stepSparse() {
         final int step = (int) stepIndex;
         final int readSlot = (int) (stepIndex % slots);
         final float[] in = delayBuf[readSlot];
@@ -297,8 +336,6 @@ public final class LifNetwork {
             for (int k = 0, n = spikeCount[0]; k < n; k++) emitSpike(sb[k]);
             spikeCount[0] = 0;
         }
-        stepIndex++;
-        simTimeMs += cfg.dtMs;
     }
 
     /**
@@ -379,6 +416,140 @@ public final class LifNetwork {
         return false;
     }
 
+    // ------------------------------------------------------------------ dense stepping
+
+    /** True while every neuron is integrated in memory order instead of following the active list. */
+    public boolean isDense() { return dense; }
+
+    private void enterDense() {
+        if (dv == null) {
+            dv = new float[n];
+            dg = new float[n];
+            refList = new int[n];
+            refG = new float[n];
+        }
+        final int step = (int) stepIndex;
+        refCount = 0;
+        for (int i = 0, o = 0; i < n; i++, o += STRIDE) {
+            dv[i] = state[o + V];
+            dg[i] = lastArrival[i] == IDLE ? 0f : state[o + G];
+            if (step < Float.floatToRawIntBits(state[o + REF])) refList[refCount++] = i;
+        }
+        denseSteps = 0;
+        dense = true;
+    }
+
+    /** Back to the active list: everyone away from rest, refractory, driven or with input on its way. */
+    private void leaveDense() {
+        dense = false;
+        final int step = (int) stepIndex;
+        activeCount = 0;
+        for (int i = 0, o = 0; i < n; i++, o += STRIDE) {
+            boolean active = step < Float.floatToRawIntBits(state[o + REF]) || state[o + INJ] != 0f
+                    || Math.abs(dv[i] - vRest) > idleEps || Math.abs(dg[i]) > idleEps || inputPending(i);
+            state[o + V] = active ? dv[i] : vRest;
+            state[o + G] = active ? dg[i] : 0f;
+            lastArrival[i] = active ? step + delaySteps - 1 : IDLE; // the latest that input already sent can arrive
+            if (active) append(i);
+        }
+    }
+
+    private int countActive() {
+        int k = 0;
+        for (int i = 0; i < n; i++) if (Math.abs(dv[i] - vRest) > idleEps || Math.abs(dg[i]) > idleEps) k++;
+        return k;
+    }
+
+    /** The same update as {@link #integrateSegment}, with the rare cases handled outside the loop over all neurons. */
+    private void stepDense() {
+        final int step = (int) stepIndex;
+        final float[] in = delayBuf[(int) (stepIndex % slots)], v = dv, g = dg;
+
+        int w = 0;
+        for (int k = 0; k < stimCount; k++) {
+            int i = stimList[k];
+            float p = stimProb[i];
+            if (p <= 0f) { inStim[i] = false; continue; }
+            stimList[w++] = i;
+            if (rng.nextFloat() < p) {
+                emitSpike(i);
+                v[i] = vReset;
+                startRefractory(i, step);
+            }
+        }
+        stimCount = w;
+
+        if (inScale != null) {
+            if (scaled == null) scaled = java.util.stream.IntStream.range(0, n).filter(i -> inScale[i] != 1f).toArray();
+            for (int i : scaled) in[i] *= inScale[i];
+        }
+        w = 0;
+        for (int k = 0; k < injectCount; k++) {
+            int i = injectList[k];
+            float inj = state[i * STRIDE + INJ];
+            if (inj == 0f) { inInject[i] = false; continue; }
+            injectList[w++] = i;
+            v[i] += inj / decay; // the update below multiplies by decay
+        }
+        injectCount = w;
+        // refractory: v is clamped and g only collects input, so take them out of the update and put them back afterwards
+        w = 0;
+        for (int k = 0; k < refCount; k++) {
+            int i = refList[k];
+            if (step >= Float.floatToRawIntBits(state[i * STRIDE + REF])) continue;
+            refList[w] = i;
+            refG[w++] = g[i] + in[i];
+            v[i] = vRest;
+            g[i] = 0f;
+            in[i] = 0f;
+        }
+        refCount = w;
+
+        int[] sb = spikeBuf[0];
+        int sc = 0;
+        for (int s = 0; s < n; s += BLOCK) {
+            final int e = Math.min(n, s + BLOCK);
+            integrateBlock(v, g, in, s, e, vRest, decay, synCoupling, synDecay);
+            Arrays.fill(in, s, e, 0f);
+            if (sc + BLOCK > sb.length) sb = spikeBuf[0] = Arrays.copyOf(sb, sb.length * 2 + BLOCK);
+            sc = collectSpikes(v, s, e, vThr, sb, sc);
+        }
+
+        for (int k = 0; k < refCount; k++) {
+            int i = refList[k];
+            v[i] = vReset;
+            g[i] = refG[k];
+        }
+        for (int k = 0; k < sc; k++) {
+            int i = sb[k];
+            v[i] = vReset;
+            g[i] = 0f;
+            startRefractory(i, step);
+        }
+        for (int k = 0; k < sc; k++) emitSpike(sb[k]);
+    }
+
+    private void startRefractory(int i, int step) {
+        int o = i * STRIDE + REF;
+        if (step >= Float.floatToRawIntBits(state[o])) refList[refCount++] = i; // otherwise it is listed already
+        state[o] = Float.intBitsToFloat(step + refSteps);
+    }
+
+    // Small static loops over plain arrays: this is the shape C2 vectorises.
+
+    private static void integrateBlock(float[] v, float[] g, float[] in, int s, int e, float rest, float decay, float coupling, float synDecay) {
+        for (int i = s; i < e; i++) {
+            float gi = g[i] + in[i];
+            v[i] = rest + (v[i] - rest) * decay + gi * coupling;
+            g[i] = (gi * synDecay + TINY) - TINY;
+        }
+    }
+
+    private static int collectSpikes(float[] v, int s, int e, float threshold, int[] out, int count) {
+        for (int i = s; i < e; i++) if (v[i] >= threshold) out[count++] = i;
+        return count;
+    }
+
     /** Run for approximately {@code ms} milliseconds of simulated time. */
     public void runMs(double ms) {
         int steps = (int) Math.round(ms / cfg.dtMs);
@@ -386,7 +557,7 @@ public final class LifNetwork {
     }
 
     private void activate(int i) {
-        if (lastArrival[i] == IDLE) {
+        if (!dense && lastArrival[i] == IDLE) {
             lastArrival[i] = 0;
             append(i);
         }
@@ -423,6 +594,10 @@ public final class LifNetwork {
         final int[] post = c.postIdx;
         final short[] wgt = c.weight;
         final int a = c.rowPtr[i], b = c.rowPtr[i + 1];
+        if (dense) {
+            for (int k = a; k < b; k++) out[post[k]] += scale * (wgt[k] & 0xFFFF);
+            return;
+        }
         final float cap = maxJump;
         final float[] norm = cap > 0f ? inScale : null; // without a cap the input is scaled once, on arrival
         final int arrival = (int) stepIndex + delaySteps;
@@ -451,7 +626,8 @@ public final class LifNetwork {
     /** Smoothed firing rate (Hz) of neuron i, updated at tick boundaries. */
     public float rateHz(int i) { return rateEma[i]; }
 
-    public float membrane(int i) { return state[i * STRIDE + V]; }
+    public float membrane(int i) { return dense ? dv[i] : state[i * STRIDE + V]; }
+    /** Neurons away from rest or with pending input (refreshed twice per 50 ms at dt 0.5 while {@link #isDense()}). */
     public int activeNeurons() { return activeCount; }
     public long totalSpikes() { return totalSpikes; }
     public long stepIndex() { return stepIndex; }
@@ -513,6 +689,7 @@ public final class LifNetwork {
         for (float[] s : delayBuf) Arrays.fill(s, 0f);
         if (thrAdd != null) Arrays.fill(thrAdd, 0f);
         activeCount = 0;
+        dense = false;
         clearStimuli();
         clearInjectedCurrents();
         Arrays.fill(spikeCountTick, 0);

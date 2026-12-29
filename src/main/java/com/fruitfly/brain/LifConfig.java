@@ -62,10 +62,19 @@ public final class LifConfig {
     public int spikeLogCapacity = 8192;
     /** Random seed for stimulation Poisson processes. */
     public long seed = 20260903L;
-    /** Worker threads for the integration loop (0 = auto: min(8, cores − 2)). */
+    /**
+     * Worker threads for stepping the active list (0 = auto: 1, or min(8, cores − 2) with options that rule out dense
+     * stepping). Dense stepping always runs on the calling thread.
+     */
     public int threads = 0;
     /** Parallelise integration only when at least this many neurons are active. */
     public int parallelThreshold = 4000;
+    /**
+     * Active neurons above which the network steps every neuron in memory order instead of following the active list; it
+     * returns to the list below 70 % of this. Negative = never. Not used with {@link #synTauMs} 0, {@link #adaptIncMv} or
+     * {@link #maxJumpMv}, which only the active list implements.
+     */
+    public int denseThreshold = 25_000;
 
     public LifConfig() {}
 
@@ -92,6 +101,7 @@ public final class LifConfig {
         c.seed = seed;
         c.threads = threads;
         c.parallelThreshold = parallelThreshold;
+        c.denseThreshold = denseThreshold;
         return c;
     }
 

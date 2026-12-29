@@ -37,8 +37,8 @@ the current mode and whether the brain or the reflex layer is driving.
 
 **Requirements**: Minecraft **1.21.1**, [Fabric Loader](https://fabricmc.net/use/) **>= 0.17.3**,
 [Fabric API](https://modrinth.com/mod/fabric-api) **0.107.0+1.21.1** (or any 1.21.1 build), Java **21** or newer.
-Give the game a few hundred megabytes of extra heap; 4 GB total is comfortable. The brain uses up to 8 CPU threads per
-fly, so a machine with 8+ cores keeps one fly in real time; more flies share the cores (`maxBrains`, default 4).
+Give the game a few hundred megabytes of extra heap; 4 GB total is comfortable. Each brain
+runs on one CPU thread, so leave a core free per fly (`maxBrains`, default 4).
 
 **Install**: drop `fruitfly-connectome-<version>.jar` and the Fabric API jar into `.minecraft/mods/`. The 23 MB connectome is
 inside the jar; nothing is downloaded at runtime. Building from source: `./gradlew build` produces
@@ -121,10 +121,10 @@ Written with defaults on first start; edit and restart. All keys of `FruitFlyCon
 | Key | Default | Meaning |
 |---|---:|---|
 | **brain** | | |
-| `brainDtMs` | 0.5 | Integration step in ms. 0.5 runs in real time; 0.1 is Brian2's default and ~4x slower (results are equivalent: the integrator is exact) |
+| `brainDtMs` | 0.5 | Integration step in ms. 1.0 is up to ~40 % faster with similar firing rates but coarser spike timing; 0.1 is Brian2's default and ~4x slower (results are equivalent: the integrator is exact) |
 | `brainMsPerTick` | 50 | Milliseconds of neural time per game tick. 50 = real time; 25 = half-speed "bullet time" |
 | `synapticGain` | 0.65 | Global multiplier on 0.275 mV/synapse (see How it works) |
-| `brainThreads` | 0 | Worker threads per brain; 0 = min(8, cores - 2) |
+| `brainThreads` | 0 | Worker threads per brain while few neurons are active; 0 = 1. A busy brain always runs on one thread |
 | `maxBrains` | 4 | Flies simulated at once; extra flies get a reflex-only body until a brain frees up |
 | `kenyonCellInputGain` | 0.25 | Postsynaptic input scaling of Kenyon cells (sparse-coding correction; 1 = literal) |
 | `projectionNeuronInputGain` | 1.0 | Same for antennal-lobe projection neurons |
@@ -185,8 +185,9 @@ v > -45 mV  ->  spike;  v = -52 mV,  g = 0,  refractory 2.2 ms (v and g frozen, 
 is 7 mV above rest and ~160 simultaneous synapses are needed to fire a resting cell from one presynaptic spike. There is no
 spontaneous activity: a silent brain stays silent, every spike traces back to a sensory neuron. Integration is the exact
 linear solution per step (`dt` 0.5 ms in game, 0.1 ms reproduces Brian2 to 1e-13 mV), and only the *active set* — neurons
-away from rest, in refractory, or with pending input — is integrated, so cost scales with activity (typically 15-100 k active
-neurons and 2-40 k spikes per tick) rather than network size. Sensory neurons are driven as Poisson spike generators at the
+away from rest, in refractory, or with pending input — is integrated while it is small. Above 25,000 active neurons it is
+cheaper to step all of them in memory order, which the network then does (typically 15-100 k active
+neurons and 2-40 k spikes per tick). Sensory neurons are driven as Poisson spike generators at the
 encoder's rate, as in the paper; lamina cells additionally receive a constant injected current.
 
 **Gain 0.65.** Shiu et al.'s single free parameter, 0.275 mV per synapse, was calibrated on the FlyWire v630 female brain
@@ -352,14 +353,15 @@ tick):
 | Retina loom (expanding disc, right eye) | LC4 76 -> 180 Hz, LPLC2 49 -> 187 Hz, GF 270-370 Hz, **JUMP within 100 ms of loom onset**; GF back to 50 Hz one tick after the disc vanishes |
 | ORN_DM1 + ORN_VA2 at 40 Hz | DM1 PNs saturate at ~410 Hz, all PNs ~134 Hz mean, KCs ~1 Hz (with the 0.25 input gain), DNs a diffuse ~9 Hz: the antennal lobe is the model's weak spot |
 | Gain sweep 0.55 / 0.65 / 0.75 | 0.55: MN9 10-60 Hz, intermittent. 0.65: MN9 30-90 Hz sustained, grooming stable. 0.75: MN9 40-110 Hz but under grooming input spikes/tick quintuple, KCs fire at 39 Hz and aDN1/2 collapse to 0 |
-| Speed (i9-14900KF, 8 threads) | 60-100 k active neurons and 2-40 k spikes per 50 ms tick cost 23-66 ms of compute: 0.8-1.5x real time for one fly; dt 0.1 ms is ~4x slower |
+| Speed (i9-14900KF, 8 threads, before dense stepping) | 60-100 k active neurons and 2-40 k spikes per 50 ms tick cost 23-66 ms of compute: 0.8-1.5x real time for one fly; dt 0.1 ms is ~4x slower |
 | Unit tests | `./gradlew test`: 10/10 pass (exact alpha-synapse PSP, threshold arithmetic, Poisson rate, delay/refractory bookkeeping) |
 
 ## Performance
 
-- **One brain thread per fly** plus a shared pool of up to 8 worker threads per brain (`brainThreads`), stepping the network in
-  50 ms ticks phase-locked to the game tick; sensory input and motor decoding happen on the brain thread, the game thread only
-  exchanges immutable snapshots. Server-thread cost per fly is ~130 raycasts plus entity scans per tick (about 1-2 ms).
+- **One brain thread per fly**, stepping the network in 50 ms ticks phase-locked to the game tick; sensory input and motor decoding happen on the brain thread, the game thread only
+  exchanges immutable snapshots. Server-thread cost per fly is ~130 raycasts plus entity scans per tick (about 1-2 ms);
+  flies without a brain cast no rays.
+- **Paused games cost nothing.** A brain stands still 0.5 s after its fly stops ticking (pause menu, `/tick freeze`).
 - **`maxBrains`** (default 4) caps simultaneous brains; further flies keep a reflex-only body and pick up a brain when one
   is released.
 - **Real-time factor.** The brain never skips neural time. If a tick's compute exceeds 50 ms the snapshot lags and

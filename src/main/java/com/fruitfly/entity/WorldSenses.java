@@ -29,7 +29,7 @@ import java.util.Map;
  * right = (−cos yaw, 0, −sin yaw).</p>
  *
  * Budget per fly per tick: half of the coarse retina rays (≈130 clips of 24 blocks), one entity scan, one item
- * scan; the block odor scan (radius 5) runs every 4 ticks.
+ * scan; the block odor scan (radius 5) runs every 4 ticks. Flies without a brain cast no rays: only the brain sees them.
  */
 public final class WorldSenses {
     public static final class State {
@@ -255,7 +255,7 @@ public final class WorldSenses {
         }
 
         // --- vision: retina rays (half per tick) ---
-        if (cfg.vision && geom != null) {
+        if (cfg.vision && geom != null && fly.brain() != null) {
             int n = geom.columnCount();
             if (frame.luminance.length != n) frame.luminance = new float[n];
             java.util.Arrays.fill(frame.luminance, Float.NaN);
