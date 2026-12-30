@@ -66,6 +66,45 @@ public final class SensoryFrame {
         wingbeat = 0;
     }
 
+    /**
+     * This frame plus the brief events of an {@code older} one that the brain never got to see: touch, taste, sound and
+     * damage keep their stronger value, everything else (light, objects, odor, posture ...) is as of this frame. Both frames
+     * are left alone, the result shares their contents.
+     */
+    SensoryFrame withEventsOf(SensoryFrame older) {
+        SensoryFrame f = new SensoryFrame();
+        f.luminance = luminance;
+        f.objects.addAll(objects);
+        f.yawRateDegPerS = yawRateDegPerS;
+        f.pitchRateDegPerS = pitchRateDegPerS;
+        f.rollRateDegPerS = rollRateDegPerS;
+        f.odor.putAll(odor);
+        f.odorBearingDeg = odorBearingDeg;
+        f.taste.putAll(taste);
+        older.taste.forEach(f::addTaste);
+        f.windLeft = windLeft;
+        f.windRight = windRight;
+        f.tilt = tilt;
+        f.soundLow = Math.max(soundLow, older.soundLow);
+        f.soundHigh = Math.max(soundHigh, older.soundHigh);
+        f.song = Math.max(song, older.song);
+        f.touchHead = Math.max(touchHead, older.touchHead);
+        f.touchWing = Math.max(touchWing, older.touchWing);
+        f.touchLegs = Math.max(touchLegs, older.touchLegs);
+        f.touchNotum = Math.max(touchNotum, older.touchNotum);
+        f.touchAbdomen = Math.max(touchAbdomen, older.touchAbdomen);
+        f.groomDust = Math.max(groomDust, older.groomDust);
+        f.damage = Math.max(damage, older.damage);
+        f.hot = hot;
+        f.cold = cold;
+        f.dry = dry;
+        f.moist = moist;
+        f.airborne = airborne;
+        f.legsOnGround = legsOnGround;
+        f.wingbeat = wingbeat;
+        return f;
+    }
+
     /** Add odor drive for a glomerulus (accumulates across sources). */
     public void addOdor(String glomerulus, float drive) {
         odor.merge(glomerulus, drive, Float::sum);

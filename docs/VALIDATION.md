@@ -223,6 +223,8 @@ locomotor DN channels are quiet.
 
 ## 8. Performance
 
+These numbers predate dense stepping (`LifConfig.denseThreshold`), which is 1.5-2.7x faster in active scenes on one thread.
+
 Single brain, 8 worker threads, dt 0.5 ms, measured above:
 
 | Condition | active neurons | spikes / 50 ms tick | compute per tick | real-time factor |

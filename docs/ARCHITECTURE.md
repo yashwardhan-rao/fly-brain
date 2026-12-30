@@ -38,16 +38,19 @@ motor neuron activity is decoded into the fly mob's movement.
   `inhibitoryGain`, `maxJumpMv`, spike-frequency adaptation (`adaptIncMv`/`adaptTauMs`), in-degree normalisation
   (`inputNormSynapses`), delta synapses (`synTauMs = 0`), per-population postsynaptic gains
   (`LifNetwork.setPostsynapticGain`). Integration is the exact linear solution per step; `dtMs` 0.5 is the default,
-  0.1 matches Brian2's. The integration loop is parallelised over the active set (`threads`, auto = min(8, cores−2));
-  spike delivery stays on the owner thread.
+  0.1 matches Brian2's. `denseThreshold` sets when the network leaves the active list (next item).
 * `LifNetwork` — event-driven: only "active" neurons (away from rest, refractory, non-zero g, pending input) are
-  integrated. Sensory drive: `setStimulusRate(neuron, Hz)` = Poisson spike generator (as in the paper);
+  integrated. Above 25,000 active neurons, which daylight alone exceeds, it steps all neurons in memory order in a
+  vectorised loop on one thread instead, and returns to the list below 70 % of that. The equations are the same;
+  individual spikes differ by rounding, population rates agree. Sensory drive: `setStimulusRate(neuron, Hz)` = Poisson spike generator (as in the paper);
   `setInjectedCurrent` = graded drive. Observation: per-tick spike counts, EMA rates, a spike log for visualisation.
 * `PopulationIndex` — spec strings (`DNp09/L`, `prefix:ORN_DM1`, `class:gustatory`, `superclass:vnc_motor`,
   `body:10783`, `all`) → sorted index arrays, cached.
 * `BrainRunner` — one daemon thread per fly; 50 ms brain ticks phase-locked to wall clock; queued mutations;
   immutable `BrainSnapshot` for the game thread; reports `realTimeFactor` so the body can slow down if the brain
-  cannot keep up (never skips neural time).
+  cannot keep up (never skips neural time). Stands still when its fly stops sensing for 0.5 s (paused game, frozen ticks).
+* `SensoryMailbox` — hands frames from the game thread to the brain thread; frames a lagging brain missed are merged, so
+  a change of light or a brief touch between them is not lost.
 * `RetinaGeometry` — maps (side, hex1, hex2) → unit view direction in head coordinates (hex axial → 2-D → spherical;
   orientation parameters). Used both to sample the world and to draw the retina in the HUD.
 * `SensoryEncoders` — turn a `SensoryFrame` (abstract, engine-independent) into stimulus rates:

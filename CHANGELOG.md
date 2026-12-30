@@ -16,14 +16,21 @@ All notable changes to the Fruit Fly Connectome mod are recorded here. The forma
 - A fly passing close by no longer hides an approaching player.
 - A fleeing fly corrects its course when it drifts back toward its pursuer, and airborne flies react to slower approaches.
 - A fly cornered against a wall breaks out sideways.
+- A brain that lags behind the game no longer misses light changes and brief touches (`SensoryMailbox`).
+- Brains stop while their fly does not tick: pause menu, `/tick freeze`. They used to keep computing.
 
 ### Added
 - Occasional spontaneous flights in the reflex layer.
 - `gradlew runGametest`: whole-loop behaviour test on a headless Minecraft server.
 
 ### Changed
-- Brain simulation needs about a fifth less CPU per tick with identical spikes: compact per-neuron state and fewer memory
-  accesses per synapse in `LifNetwork`.
+- Brain simulation is 1.5-2.7x faster in single-brain benchmarks of active scenes, on a third to a sixth of the CPU
+  (no consistent gain in the game tests with four or five brains on a laptop): above 25,000 active neurons
+  `LifNetwork` steps all neurons in memory order on one thread (`LifConfig.denseThreshold`). Firing rates match, individual
+  spikes do not. `denseThreshold = -1` restores the old stepping.
+- `brainThreads = 0` now means one thread; more only cost CPU.
+- Flies without a brain no longer cast vision rays.
+- Compact per-neuron state and fewer memory accesses per synapse in `LifNetwork`.
 
 ## [0.1.0] - 2026-09-03
 

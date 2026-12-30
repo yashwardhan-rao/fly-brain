@@ -10,6 +10,7 @@ import com.fruitfly.brain.PopulationIndex;
 import com.fruitfly.brain.RetinaGeometry;
 import com.fruitfly.brain.SensoryEncoders;
 import com.fruitfly.brain.SensoryFrame;
+import com.fruitfly.brain.SensoryMailbox;
 import com.fruitfly.net.BrainTelemetryPayload;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -43,6 +44,7 @@ import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -67,6 +69,7 @@ public class FlyEntity extends Mob {
     // server-side brain state
     private BrainRunner brain;
     private SensoryEncoders encoders;
+    private SensoryMailbox mailbox;
     private MotorDecoder decoder;
     private final WorldSenses.State senseState = new WorldSenses.State();
     private final FlyBody.State bodyState = new FlyBody.State();
@@ -248,6 +251,7 @@ public class FlyEntity extends Mob {
         ep.ornRMax = cfg.maxOrnRateHz;
         ep.laminaTonicMvPerMs = cfg.laminaTonicMvPerMs;
         this.encoders = new SensoryEncoders(svc.connectome(), pi, geom, ep);
+        this.mailbox = new SensoryMailbox();
         this.decoder = new MotorDecoder(pi);
         final MotorDecoder dec = this.decoder;
         final double tickMs = r.tickMs();
@@ -266,6 +270,7 @@ public class FlyEntity extends Mob {
             FruitFlyMod.BRAIN.release(brain);
             brain = null;
             encoders = null;
+            mailbox = null;
             decoder = null;               // latestCommand() now returns idle: the body lands / stops instead of replaying a stale command
             bodyState.escapeTicks = 0;
             bodyState.smoothedForward = 0;
@@ -332,22 +337,16 @@ public class FlyEntity extends Mob {
         if (brain != null) {
             final SensoryEncoders enc = encoders;
             final double tickMs = brain.tickMs();
-            final List<Object[]> stim;
+            final SensoryMailbox box = mailbox;
+            Map<String, Double> stim = new LinkedHashMap<>();
             synchronized (stimuli) {
-                stim = stimuli.isEmpty() ? null : new ArrayList<>(stimuli);
+                for (Object[] s : stimuli) stim.put((String) s[0], ((Integer) s[2]) > 1 ? (Double) s[1] : 0.0);
                 stimuli.removeIf(s -> ((Integer) s[2]) <= 1);
                 for (Object[] s : stimuli) s[2] = ((Integer) s[2]) - 1;
             }
             final PopulationIndex pi = brain.populations;
-            brain.submit(net -> {
-                enc.apply(frame, net, tickMs);
-                if (stim != null) {
-                    for (Object[] s : stim) {
-                        int[] ids = pi.resolve((String) s[0]);
-                        net.setStimulusRate(ids, ((Integer) s[2]) > 1 ? (Double) s[1] : 0.0);
-                    }
-                }
-            });
+            box.post(frame, stim);
+            brain.submit(net -> box.deliver(enc, pi, net, tickMs));
             BrainRunner.BrainSnapshot snap = brain.snapshot();
             entityData.set(DATA_ACTIVITY, (float) Math.min(1.0, snap.spikesThisTick / 20000.0));
         }
@@ -390,8 +389,8 @@ public class FlyEntity extends Mob {
         String[] popNames = snap == null ? new String[0] : snap.watchedNames;
         float[] popRates = new float[popNames.length];
         if (snap != null) for (int i = 0; i < popRates.length; i++) popRates[i] = (float) snap.watchedRatesHz[i];
-        byte[] rays = new byte[senseState.rayLum == null ? 0 : senseState.rayLum.length];
-        if (senseState.rayLum != null) for (int i = 0; i < rays.length; i++) rays[i] = (byte) Math.round(Math.max(0, Math.min(1, senseState.rayLum[i])) * 255);
+        byte[] rays = new byte[brain == null || senseState.rayLum == null ? 0 : senseState.rayLum.length]; // no brain, no rays
+        for (int i = 0; i < rays.length; i++) rays[i] = (byte) Math.round(Math.max(0, Math.min(1, senseState.rayLum[i])) * 255);
         int[] sample;
         if (snap == null) {
             sample = new int[0];
