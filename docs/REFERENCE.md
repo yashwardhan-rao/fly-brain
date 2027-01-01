@@ -1,7 +1,7 @@
 # Fruit Fly Connectome: full reference
 
 [![build](https://github.com/blendi-remade/fly-brain-minecraft/actions/workflows/build.yml/badge.svg)](https://github.com/blendi-remade/fly-brain-minecraft/actions/workflows/build.yml)
-[![license: MIT](https://img.shields.io/badge/code-MIT-blue.svg)](LICENSE)
+[![license: MIT](https://img.shields.io/badge/code-MIT-blue.svg)](../LICENSE)
 [![data: CC BY 4.0](https://img.shields.io/badge/data-CC%20BY%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by/4.0/)
 
 A Fabric mod for Minecraft 1.21.1 that puts a whole fruit fly nervous system inside a fly mob. The complete male
@@ -203,7 +203,7 @@ omitted.
 and *unclear* are **excitatory (+)**; GABA, **glutamate** and **histamine** are **inhibitory (-)**. Glutamate is inhibitory in
 the adult fly (GluCl); histamine is the photoreceptor transmitter and inverts sign onto the lamina. The transmitter comes from
 neuPrint's `consensusNt`, falling back to `predictedNt` (confidence >= 0.5) and then the cell-type prediction. Result: 116,390
-excitatory, 60,032 inhibitory neurons. Exact rule and counts in [PROVENANCE.md](PROVENANCE.md).
+excitatory, 60,032 inhibitory neurons. Exact rule and counts in [PROVENANCE.md](../PROVENANCE.md).
 
 ### From the world to sensory neurons
 
@@ -337,7 +337,7 @@ The design contract (from `docs/research/embodied-precedents.md` section 11), as
 
 ## Validation
 
-Full protocol, per-tick tables, gain sweep and rejected alternatives: [docs/VALIDATION.md](docs/VALIDATION.md). Headline
+Full protocol, per-tick tables, gain sweep and rejected alternatives: [docs/VALIDATION.md](VALIDATION.md). Headline
 results (headless `gradlew brainBench` / `visionBench`, dt 0.5 ms, gain 0.65, rates are population means over one 50 ms
 tick):
 
@@ -389,7 +389,7 @@ ol_intrinsic,visual_projection` builds a brain-only file without the 99 k optic-
 "unclear=0,dopamine=0"` changes the sign map; `--drop-orphans` removes unconnected neurons. Point `connectomeFile` in the
 config at the result, or pass `-Pflyb=...` to the benches. Every neuron keeps its neuPrint `bodyId`, so anything you see
 in the HUD can be looked up at https://neuprint.janelia.org/?dataset=male-cns%3Av1.0 . Exact queries, transformations and
-file hashes are in [PROVENANCE.md](PROVENANCE.md).
+file hashes are in [PROVENANCE.md](../PROVENANCE.md).
 
 ## Limitations
 
@@ -481,9 +481,9 @@ the MRC LMB, Princeton University or Mojang/Microsoft.
 
 ## License
 
-Code (everything under `src/`, `tools/`, `docs/`): **MIT**, see [LICENSE](LICENSE). The bundled connectome derivative and
+Code (everything under `src/`, `tools/`, `docs/`): **MIT**, see [LICENSE](../LICENSE). The bundled connectome derivative and
 `docs/connectome-stats.json`: **CC BY 4.0**, attribution and modifications as stated above and in
-[PROVENANCE.md](PROVENANCE.md). Minecraft is a trademark of Mojang/Microsoft; this is an unofficial mod.
+[PROVENANCE.md](../PROVENANCE.md). Minecraft is a trademark of Mojang/Microsoft; this is an unofficial mod.
 
 ## Repository layout
 
